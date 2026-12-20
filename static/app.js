@@ -1393,15 +1393,56 @@ function setupOnlineInfiniteScroll() {
   state.checkOnlineSentinel = checkSentinel;
 }
 
-function setupHorizontalWheelScroll() {
-  document.addEventListener("wheel", (event) => {
-    const strip = event.target.closest?.(".cast-strip, .continue-strip, .tab-bar, .search-type-pills, .poster-row.single-row, .poster-row.home-verdict-row");
-    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
-    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if (!delta) return;
-    strip.scrollLeft += delta * 2;
-    event.preventDefault();
-  }, { passive: false });
+function setupHorizontalRowControls() {
+  const rowSelector = ".poster-row, .cast-strip, .continue-strip";
+  const updateRow = (shell) => {
+    const row = shell.querySelector("[data-arrow-scroll-target]");
+    if (!row) return;
+    const max = Math.max(0, row.scrollWidth - row.clientWidth);
+    shell.classList.toggle("has-horizontal-overflow", max > 4);
+    shell.querySelectorAll("[data-row-scroll-dir]").forEach((button) => {
+      const dir = Number(button.dataset.rowScrollDir);
+      button.disabled = max <= 4 || (dir < 0 ? row.scrollLeft <= 4 : row.scrollLeft >= max - 4);
+    });
+  };
+  const decorateRows = (root = document) => {
+    root.querySelectorAll?.(rowSelector).forEach((row) => {
+      if (row.closest(".horizontal-scroll-shell")) return;
+      const shell = document.createElement("div");
+      shell.className = "horizontal-scroll-shell";
+      row.parentNode.insertBefore(shell, row);
+      shell.appendChild(row);
+      row.dataset.arrowScrollTarget = "true";
+      shell.insertAdjacentHTML("beforeend", `
+        <button type="button" class="horizontal-scroll-arrow is-left" data-row-scroll-dir="-1" aria-label="Scroll left">‹</button>
+        <button type="button" class="horizontal-scroll-arrow is-right" data-row-scroll-dir="1" aria-label="Scroll right">›</button>
+      `);
+      row.addEventListener("scroll", () => updateRow(shell), { passive: true });
+      if ("ResizeObserver" in window) {
+        const observer = new ResizeObserver(() => updateRow(shell));
+        observer.observe(row);
+      } else {
+        window.addEventListener("resize", () => updateRow(shell), { passive: true });
+      }
+      requestAnimationFrame(() => updateRow(shell));
+    });
+  };
+
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("[data-row-scroll-dir]");
+    if (!button) return;
+    const shell = button.closest(".horizontal-scroll-shell");
+    const row = shell?.querySelector("[data-arrow-scroll-target]");
+    if (!row) return;
+    row.scrollBy({ left: Number(button.dataset.rowScrollDir) * Math.max(240, Math.round(row.clientWidth * 0.8)), behavior: "smooth" });
+  });
+  decorateRows();
+  if ("MutationObserver" in window && document.body) {
+    const observer = new MutationObserver((changes) => {
+      if (changes.some((change) => change.addedNodes.length)) decorateRows();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
 }
 
 async function addOnlineResult(idx, status) {
@@ -2230,7 +2271,7 @@ async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = n
   $("#watch-quality-select").value = savedQuality;
   watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
-  $("#watch-episode-nav").classList.remove("hidden");
+  $("#watch-episode-nav").classList.toggle("hidden", !isShow);
   $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
   $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
   const saveWatchlistBtn = $("#btn-watch-save-watchlist");
@@ -2317,7 +2358,7 @@ async function openWatchForExternal(entry, providedExtras = null) {
   $("#watch-quality-select").value = savedQuality;
   watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
-  $("#watch-episode-nav").classList.remove("hidden");
+  $("#watch-episode-nav").classList.toggle("hidden", !isShow);
   $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
   $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
   const saveWatchlistBtn = $("#btn-watch-save-watchlist");
@@ -2609,8 +2650,6 @@ function castStripMarkup(title, people, { hint = "", emptyText = "" } = {}) {
       <h3 class="detail-section-title">${esc(title)}</h3>
       <div class="strip-nav" role="group" aria-label="Scroll ${esc(title.toLowerCase())}">
         ${hint ? `<span class="section-hint">${esc(hint)}</span>` : ""}
-        <button type="button" class="strip-nav-btn" data-strip-dir="-1" aria-label="Scroll ${esc(title.toLowerCase())} left">‹</button>
-        <button type="button" class="strip-nav-btn" data-strip-dir="1" aria-label="Scroll ${esc(title.toLowerCase())} right">›</button>
       </div>
     </div>
     ${items.length ? `<div class="cast-strip" data-strip>${items.map((person) => {
@@ -3402,7 +3441,7 @@ function initEvents() {
     $("#global-search-input").dispatchEvent(new Event("input", { bubbles: true }));
   });
   setupOnlineInfiniteScroll();
-  setupHorizontalWheelScroll();
+  setupHorizontalRowControls();
   $("#search-form").addEventListener("submit", (e) => {
     e.preventDefault();
     clearTimeout(searchTimer);

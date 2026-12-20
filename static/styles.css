@@ -8214,6 +8214,55 @@ body.detail-route .main-content {
 .poster-row.single-row .poster-card { flex: 0 0 260px; width: 260px; }
 .poster-row.single-row::-webkit-scrollbar { height: 6px; }
 .poster-row.single-row::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.3); border-radius: 3px; }
+.horizontal-scroll-shell {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.horizontal-scroll-shell > .poster-row,
+.horizontal-scroll-shell > .cast-strip,
+.horizontal-scroll-shell > .continue-strip {
+  scrollbar-width: none;
+}
+.horizontal-scroll-shell > .poster-row::-webkit-scrollbar,
+.horizontal-scroll-shell > .cast-strip::-webkit-scrollbar,
+.horizontal-scroll-shell > .continue-strip::-webkit-scrollbar { display: none; }
+.horizontal-scroll-arrow {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  padding: 0 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 50%;
+  background: rgba(14, 14, 17, 0.88);
+  color: #fff;
+  font-size: 30px;
+  line-height: 1;
+  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.94);
+  transition: opacity 150ms ease, transform 150ms ease, background-color 150ms ease;
+  cursor: pointer;
+}
+.horizontal-scroll-arrow.is-left { left: 8px; }
+.horizontal-scroll-arrow.is-right { right: 8px; }
+.horizontal-scroll-shell.has-horizontal-overflow:hover .horizontal-scroll-arrow:not(:disabled),
+.horizontal-scroll-shell.has-horizontal-overflow:focus-within .horizontal-scroll-arrow:not(:disabled) {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+.horizontal-scroll-arrow:hover { background: rgba(124, 47, 247, 0.94); }
+.horizontal-scroll-arrow:focus-visible { outline: 2px solid #c084fc; outline-offset: 3px; }
+.horizontal-scroll-arrow:disabled { display: none; }
+@media (hover: none) {
+  .horizontal-scroll-shell.has-horizontal-overflow .horizontal-scroll-arrow:not(:disabled) { opacity: 0.88; pointer-events: auto; transform: translateY(-50%); }
+}
 .home-row .home-verdict-row {
   display: grid;
   grid-auto-flow: column;
@@ -9485,7 +9534,9 @@ textarea:focus {
 .poster-row,
 .watch-episode-panel,
 .modal-card { scroll-behavior: smooth; }
-.poster-row { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.poster-row,
+.cast-strip,
+.continue-strip { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
 .poster-card,
 .online-poster-card,
 .row-card,
@@ -9633,4 +9684,19 @@ textarea:focus {
   #watch-modal .watch-source-shell { flex: 0 0 112px; min-width: 112px; }
   #watch-modal .watch-episode-step-controls { flex: 1 1 100%; }
   #watch-modal .watch-episode-nav #btn-watch-episodes { margin-left: 0; }
+}
+
+/* Let each page use the full viewport width with a consistent responsive gutter. */
+.main-content,
+body.detail-route .main-content {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: clamp(24px, 6vw, 104px);
+}
+
+.topbar-inner {
+  width: 100%;
+  max-width: none !important;
+  padding-inline: clamp(24px, 6vw, 104px) !important;
 }
