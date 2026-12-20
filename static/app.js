@@ -40,6 +40,7 @@ const state = {
   previewRequestId: 0,
   previewTrigger: null,
   homeView: true,
+  sectionOnly: false,
   rowFilter: null,
   providerFilter: "all",
   providerMap: new Map(),
@@ -68,22 +69,38 @@ const VERDICT_FILL = {
 };
 const METER_TIERS = ["skip_it", "timepass", "go_for_it", "perfection"];
 
+function meterArcMarkup(counts) {
+  const total = METER_TIERS.reduce((sum, key) => sum + (counts[key] || 0), 0);
+  if (!total) return "";
+  const gap = 1.8;
+  let cursor = 0;
+  const segs = [];
+  for (const key of METER_TIERS) {
+    const share = ((counts[key] || 0) / total) * 100;
+    if (share <= 0) continue;
+    const len = Math.max(0.5, share - gap);
+    segs.push(`<path class="meter-seg seg-${key}" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100" stroke-dasharray="${len.toFixed(2)} ${(100 - len).toFixed(2)}" stroke-dashoffset="${(-(cursor + gap / 2)).toFixed(2)}"></path>`);
+    cursor += share;
+  }
+  return segs.join("");
+}
+
 function meterPanelMarkup({ panelId, verdict }) {
-  const fill = verdict ? VERDICT_FILL[verdict] || 0 : 0;
+  const counts = verdict ? { [verdict]: 1 } : {};
   return `
       <section class="meter-panel" id="${panelId}" data-verdict="${verdict || ""}" data-preview="${verdict || ""}" aria-label="Your personal MovieList meter">
         <div class="meter-head">
           <h2 class="meter-title">MovieList Meter</h2>
         </div>
         <div class="meter-stage">
-          <div class="meter-gauge" role="img" aria-label="${verdict ? `Your verdict: ${VERDICT_LABELS[verdict]}, ${fill}%` : "Choose a verdict"}">
+          <div class="meter-gauge" role="img" aria-label="${verdict ? `Your verdict: ${VERDICT_LABELS[verdict]}, 1 vote` : "No verdict yet"}">
             <svg viewBox="0 0 260 150" aria-hidden="true">
               <path class="meter-track" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100"></path>
-              ${METER_TIERS.map((key, i) => `<path class="meter-seg seg-${key}" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100" stroke-dasharray="22 78" stroke-dashoffset="${-(i * 25) - 1.5}"></path>`).join("\n              ")}
+              <g data-meter-arc>${meterArcMarkup(counts)}</g>
             </svg>
             <div class="meter-readout">
-              <strong data-meter-label>${verdict ? VERDICT_LABELS[verdict] : "Unrated"}</strong>
-              <span data-meter-pct>${verdict ? `Your verdict · ${fill}%` : "Pick a verdict"}</span>
+              <strong data-meter-label>${verdict ? "100%" : "0%"}</strong>
+              <span data-meter-pct>${verdict ? "1/1 Vote" : "No votes"}</span>
             </div>
           </div>
         </div>
@@ -92,6 +109,7 @@ function meterPanelMarkup({ panelId, verdict }) {
             <button type="button" class="meter-verdict tier-${key}${verdict === key ? " active" : ""}" data-verdict="${key}" aria-pressed="${verdict === key}">
               <i class="meter-dot" aria-hidden="true"></i>
               <span class="meter-verdict-label">${VERDICT_LABELS[key]}</span>
+              <b class="meter-verdict-pct" data-verdict-pct="${key}">${verdict === key ? "100%" : "0%"}</b>
             </button>
           `).join("")}
         </div>
@@ -102,15 +120,20 @@ function bindMeterPanel(panel, { getVerdict, onSelect }) {
   if (!panel) return null;
   const pctEl = panel.querySelector("[data-meter-pct]");
   const labelEl = panel.querySelector("[data-meter-label]");
+  const arcEl = panel.querySelector("[data-meter-arc]");
   const gaugeEl = panel.querySelector(".meter-gauge");
   const buttons = [...panel.querySelectorAll(".meter-verdict")];
+  const pctNodes = [...panel.querySelectorAll("[data-verdict-pct]")];
   const show = (verdict, preview = false) => {
     const has = Boolean(verdict);
-    const fill = verdict ? VERDICT_FILL[verdict] || 0 : 0;
-    labelEl.textContent = has ? VERDICT_LABELS[verdict] : "Unrated";
-    pctEl.textContent = has ? `${preview ? "Preview" : "Your verdict"} · ${fill}%` : "Pick a verdict";
     panel.dataset.preview = verdict || "";
-    gaugeEl.setAttribute("aria-label", has ? `${preview ? "Preview" : "Your verdict"}: ${VERDICT_LABELS[verdict]}, ${fill}%` : "Choose a verdict");
+    if (arcEl) arcEl.innerHTML = meterArcMarkup(has ? { [verdict]: 1 } : {});
+    labelEl.textContent = has ? "100%" : "0%";
+    pctEl.textContent = has ? "1/1 Vote" : "No votes";
+    pctNodes.forEach((el) => {
+      el.textContent = el.dataset.verdictPct === verdict ? "100%" : "0%";
+    });
+    gaugeEl.setAttribute("aria-label", has ? `${preview ? "Preview: " : "Your verdict: "}${VERDICT_LABELS[verdict]}, 1 vote` : "No verdict yet");
   };
   const refresh = () => {
     const current = getVerdict();
@@ -302,6 +325,7 @@ async function loadAll() {
       renderLibrary();
     }
   } catch (err) {
+    console.error(err);
     renderLoadError(err.message);
     showToast(`Could not load your library: ${err.message}`);
   }
@@ -320,17 +344,12 @@ function verdictStatsMarkup() {
       rated++;
     }
   }
-  const gap = 0.8;
-  let cursor = 0;
-  const segs = [];
-  for (const key of METER_TIERS) {
-    const share = rated ? (counts[key] / rated) * 100 : 0;
-    if (share > 0.2) {
-      const len = Math.max(0.5, share - gap);
-      segs.push(`<path class="meter-seg stats-seg seg-${key}" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100" stroke-dasharray="${len.toFixed(2)} ${(100 - len).toFixed(2)}" stroke-dashoffset="${(-(cursor + gap / 2)).toFixed(2)}"></path>`);
-    }
-    cursor += share;
-  }
+  const maxCount = Math.max(...METER_TIERS.map((key) => counts[key]));
+  const topKey = rated && maxCount > 0
+    ? [...METER_TIERS].reverse().find((key) => counts[key] === maxCount)
+    : null;
+  const topPct = rated ? Math.round((maxCount / rated) * 100) : 0;
+  const votesLabel = rated ? `${maxCount}/${rated} Vote${rated === 1 ? "" : "s"}` : "No votes";
   const legend = METER_TIERS.map((key) => {
     const pct = rated ? Math.round((counts[key] / rated) * 100) : 0;
     return `<span class="meter-verdict tier-${key} stats-legend-item"><i class="meter-dot" aria-hidden="true"></i><span class="meter-verdict-label">${VERDICT_LABELS[key]}</span><b class="meter-verdict-pct">${pct}%</b></span>`;
@@ -344,12 +363,11 @@ function verdictStatsMarkup() {
     ["Episodes", st.total_episodes_watched ?? 0],
     ["Hours", `${st.estimated_hours ?? 0}h`],
   ].map(([label, value]) => `<div class="detail-info-item"><span class="detail-info-label">${esc(label)}</span><strong class="detail-info-value">${esc(String(value))}</strong></div>`).join("");
-  const topPct = rated ? Math.round((counts.perfection / rated) * 100) : 0;
-  return `<div class="meter-panel stats-panel">
+  return `<div class="meter-panel stats-panel" data-preview="${topKey || ""}">
     <div class="meter-head"><h3 class="meter-title">MovieList Meter</h3></div>
     <div class="meter-stage"><div class="meter-gauge" role="img" aria-label="Your verdict distribution across ${rated} rated titles">
-      <svg viewBox="0 0 260 150" aria-hidden="true"><path class="meter-track" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100"></path>${segs.join("")}</svg>
-      <div class="meter-readout"><strong>${rated ? `${topPct}%` : "0%"}</strong><span>${rated ? "Perfection" : "No verdicts yet"}</span></div>
+      <svg viewBox="0 0 260 150" aria-hidden="true"><path class="meter-track" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100"></path><g>${meterArcMarkup(counts)}</g></svg>
+      <div class="meter-readout"><strong>${rated ? `${topPct}%` : "0%"}</strong><span>${votesLabel}</span></div>
     </div></div>
     <div class="meter-legend stats-legend">${legend}</div>
     <div class="detail-info-grid stats-facts">${facts}</div>
@@ -438,7 +456,7 @@ function closeDetailPage() {
     return;
   }
   if (getDetailRouteId()) history.replaceState({ movieListTab: tab }, "", "/");
-  switchTab(tab, { updateRoute: false });
+  switchTabImpl(tab, { updateRoute: false });
 }
 
 function closePersonPage() {
@@ -452,7 +470,7 @@ function closePersonPage() {
     return;
   }
   history.replaceState({ movieListTab: state.tab }, "", "/");
-  switchTab(state.tab, { updateRoute: false });
+  switchTabImpl(state.tab, { updateRoute: false });
 }
 
 function openDetailPage(id, { fromRoute = false } = {}) {
@@ -522,10 +540,10 @@ function syncPageFromLocation() {
     return;
   }
   const tab = history.state?.movieListTab || state.tab;
-  switchTab(tab, { updateRoute: false });
+  switchTabImpl(tab, { updateRoute: false });
 }
 
-function switchTab(tab, { updateRoute = true } = {}) {
+function switchTabImpl(tab, { updateRoute = true } = {}) {
   if (updateRoute && (getDetailRouteId() || getPersonRouteId() || window.location.pathname.startsWith("/explore/"))) {
     history.replaceState({ movieListTab: tab }, "", "/");
   }
@@ -592,6 +610,7 @@ function switchTab(tab, { updateRoute = true } = {}) {
     state.rowFilter = null;
     state.providerFilter = "all";
     state.homeView = true;
+    state.sectionOnly = false;
     if ($("#genre-filter")) $("#genre-filter").value = "all";
     if ($("#verdict-filter")) $("#verdict-filter").value = "all";
     const isShowTab = tab === "show" || tab === "anime_show";
@@ -600,6 +619,34 @@ function switchTab(tab, { updateRoute = true } = {}) {
     $("#btn-pick-random").classList.toggle("hidden", tab !== "watchlist");
     renderLibrary();
   }
+}
+
+function switchTab(tab, options) {
+  const opts = options || {};
+  const previousTab = state.tab;
+  const run = () => {
+    const result = switchTabImpl(tab, opts);
+    requestAnimationFrame(() => {
+      const activeView = tab === "search" ? $("#search-view") : $("#library-view");
+      if (!activeView) return;
+      activeView.classList.remove("tab-view-enter");
+      const tabOrder = ["movie", "show", "anime_show", "watchlist", "search"];
+      const oldIndex = tabOrder.indexOf(previousTab);
+      const newIndex = tabOrder.indexOf(tab);
+      activeView.style.setProperty("--tab-slide-x", newIndex >= oldIndex ? "22px" : "-22px");
+      void activeView.offsetWidth;
+      activeView.classList.add("tab-view-enter");
+      setTimeout(() => {
+        activeView.classList.remove("tab-view-enter");
+        activeView.style.removeProperty("--tab-slide-x");
+      }, 360);
+    });
+    return result;
+  };
+  if (typeof document.startViewTransition === "function") {
+    try { return document.startViewTransition(run); } catch (e) { return run(); }
+  }
+  return run();
 }
 
 function tabCategoryList(tab) {
@@ -697,7 +744,7 @@ function posterHtml(item, index = 0) {
     </div>
   `;
   if (!item.poster_url) return fallback;
-  const loadAttr = index < 14 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+  const loadAttr = index < 4 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
   return `<img class="card-poster" src="${esc(item.poster_url)}" alt="" data-open="${item.id}" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || item.category)}" data-poster-year="${item.year || ""}" ${loadAttr} decoding="async" />`;
 }
 
@@ -796,7 +843,7 @@ function rowCardHtml(item, index = 0) {
   const label = CATEGORY_LABELS[item.category] || "Title";
   const meta = [label, item.year].filter(Boolean).join(" • ");
   const poster = item.poster_url
-    ? `<img class="poster-card-img" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(label)}" data-poster-year="${esc(item.year || "")}" loading="${index < 15 ? "eager" : "lazy"}" decoding="async" />`
+    ? `<img class="poster-card-img" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(label)}" data-poster-year="${esc(item.year || "")}" loading="${index < 4 ? "eager" : "lazy"}" decoding="async" />`
     : `<div class="poster-card-fallback"><span class="poster-fallback-cat">${esc(label)}</span><span class="poster-fallback-title">${esc(item.title)}</span><span class="poster-fallback-year">${esc(item.year || "")}</span></div>`;
   const quick = [
     `<button type="button" class="poster-menu-item" data-watch="${item.id}">▶ Watch</button>`,
@@ -891,7 +938,7 @@ function renderHome(container) {
         <h2 class="home-row-title">${esc(row.title)}</h2>
         <button type="button" class="home-row-seeall" data-seeall="${esc(row.key)}">See all</button>
       </div>
-      <div class="poster-row" role="list">${row.items.map((item, idx) => rowCardHtml(item, idx)).join("")}</div>
+      <div class="poster-row${row.key === "recent" ? " single-row" : " home-verdict-row"}" role="list"${row.key === "recent" ? "" : ` tabindex="0" aria-label="${esc(row.title)} titles; scroll horizontally for more"`}>${row.items.map((item, idx) => rowCardHtml(item, idx)).join("")}</div>
     </section>
   `).join("");
 }
@@ -902,6 +949,7 @@ function resetLibraryFilters() {
   state.verdictFilter = "all";
   state.genreFilter = "all";
   state.statusFilter = "not_watchlist";
+  state.sectionOnly = false;
   state.tabQueries[state.tab] = "";
   if ($("#genre-filter")) $("#genre-filter").value = "all";
   if ($("#verdict-filter")) $("#verdict-filter").value = "all";
@@ -913,6 +961,7 @@ function resetLibraryFilters() {
 
 function openSeeAll(key) {
   state.homeView = false;
+  state.sectionOnly = true;
   state.rowFilter = null;
   state.verdictFilter = "all";
   state.genreFilter = "all";
@@ -930,9 +979,13 @@ function renderLibrary() {
   const backBtn = $("#btn-home-back");
   const tabQ = (state.tabQueries[state.tab] || "").trim();
   const defaultFilters = state.verdictFilter === "all" && state.genreFilter === "all" && state.providerFilter === "all" && state.statusFilter === "not_watchlist" && !state.rowFilter;
-  const rowsMode = state.homeView && !tabQ && state.view !== "list" && defaultFilters;
+  const rowsMode = state.homeView && !tabQ && defaultFilters;
   updateGenreOptions();
-  if (controls) controls.classList.toggle("hidden", rowsMode);
+  if (controls) {
+    controls.classList.remove("hidden");
+    controls.classList.toggle("section-mode", Boolean(state.sectionOnly));
+    syncStickyHeights();
+  }
   if (backBtn) backBtn.classList.toggle("hidden", rowsMode);
   if (rowsMode) {
     renderHome(container);
@@ -950,13 +1003,8 @@ function renderLibrary() {
     `;
     return;
   }
-  if (state.view === "list") {
-    container.className = "media-list";
-    container.innerHTML = list.map(listRowHtml).join("");
-  } else {
-    container.className = "poster-row";
-    container.innerHTML = list.map(rowCardHtml).join("");
-  }
+  container.className = "poster-row";
+  container.innerHTML = list.map(rowCardHtml).join("");
 }
 
 function renderLocalSearch() {
@@ -984,7 +1032,7 @@ function renderLocalSearch() {
     });
   $("#local-search-count").textContent = matches.length + (matches.length === 1 ? " match" : " matches");
   $("#local-search-results").innerHTML = matches.length
-    ? matches.map(cardHtml).join("")
+    ? matches.map(rowCardHtml).join("")
     : '<div class="search-empty-state"><strong>No matches in your library</strong><span>Try another title or browse the online results below.</span></div>';
 }
 
@@ -1050,8 +1098,8 @@ function searchLoading(message) {
   state.onlineMoreError = false;
   $("#online-search-status").textContent = message;
   container.setAttribute("aria-busy", "true");
-  container.innerHTML = Array.from({ length: 4 }, () =>
-    '<div class="online-card online-skeleton" aria-hidden="true"><div class="online-poster"></div><div class="online-skeleton-copy"><i></i><i></i><i></i></div></div>'
+  container.innerHTML = Array.from({ length: 12 }, () =>
+    '<article class="poster-card online-poster-card online-skeleton" aria-hidden="true"><div class="poster-card-art"></div><div class="poster-card-text"><i class="skeleton-line"></i><i class="skeleton-line short"></i></div></article>'
   ).join("");
   updateOnlinePagination();
 }
@@ -1059,27 +1107,29 @@ function searchLoading(message) {
 function onlineResultHtml(r, idx) {
   const dup = r.already_in_library;
   const category = CATEGORY_LABELS[r.category] || "Title";
-  const meta = [category, r.year].filter(Boolean).join(" · ");
-  const genres = (r.genres || []).slice(0, 2);
+  const episodeCount = r.total_episodes > 1 ? ` · ${r.total_episodes} eps` : "";
+  const meta = [category, r.year].filter(Boolean).join(" · ") + episodeCount;
   const poster = r.poster_url
-    ? '<img class="online-poster" src="' + esc(r.poster_url) + '" alt="" data-poster-title="' + esc(r.title) + '" data-poster-category="' + esc(category) + '" data-poster-year="' + esc(r.year || "") + '" loading="lazy" decoding="async" />'
-    : '<div class="online-poster online-poster-empty" aria-hidden="true"></div>';
-  const posterButton = '<button type="button" class="online-poster-open" data-preview-online="' + idx + '" aria-label="View details for ' + esc(r.title) + '">' + poster + '</button>';
-  const overview = r.overview ? '<p class="online-overview">' + esc(r.overview) + "</p>" : "";
-  const genreTags = genres.length
-    ? '<div class="online-genres">' + genres.map((genre) => "<span>" + esc(genre) + "</span>").join("") + "</div>"
-    : "";
+    ? `<img class="poster-card-img" src="${esc(r.poster_url)}" alt="" data-poster-title="${esc(r.title)}" data-poster-category="${esc(category)}" data-poster-year="${esc(r.year || "")}" loading="lazy" decoding="async" />`
+    : `<div class="poster-card-fallback" aria-hidden="true"><span class="poster-fallback-cat">${esc(category)}</span><span class="poster-fallback-title">${esc(r.title)}</span><span class="poster-fallback-year">${esc(r.year || "")}</span></div>`;
+  const opener = dup
+    ? `data-open="${dup.id}" role="link" tabindex="0" aria-label="Open ${esc(r.title)}"`
+    : `data-preview-online="${idx}" role="link" tabindex="0" aria-label="View details for ${esc(r.title)}"`;
   const adding = state.addingResults.has(onlineResultKey(r));
   const actions = dup
-    ? '<div class="online-added"><button class="btn btn-sm btn-play" data-watch="' + dup.id + '" title="Play ' + esc(r.title) + '">▶ Play</button><span class="dup-badge">In ' + (dup.status === "plan_to_watch" ? "Watchlist" : CATEGORY_LABELS[dup.category] || "Library") + '</span><button class="btn btn-sm" data-open="' + dup.id + '">Open</button></div>'
-    : '<button class="btn btn-sm btn-play" data-watch-online="' + idx + '" title="Play ' + esc(r.title) + '">▶ Play</button>' +
-      '<button class="btn btn-sm btn-primary" data-add-online="' + idx + '" data-add-status="completed" ' + (adding ? "disabled" : "") + '>' + (adding ? "Adding…" : "+ Watched") + '</button>' +
-      '<button class="btn btn-sm" data-add-online="' + idx + '" data-add-status="plan_to_watch" ' + (adding ? "disabled" : "") + '>+ Watchlist</button>';
-  const episodeCount = r.total_episodes > 1 ? " · " + r.total_episodes + " eps" : "";
-  return '<article class="online-card">' + posterButton +
-    '<div class="online-body"><div class="online-copy"><h3 class="online-title"><button type="button" class="online-title-open" data-preview-online="' + idx + '">' + esc(r.title) + "</button></h3>" +
-    '<div class="online-meta">' + esc(meta + episodeCount) + "</div>" + overview + genreTags +
-    '</div><div class="online-actions">' + actions + "</div></div></article>";
+    ? `<div class="online-added"><span class="dup-badge">In ${dup.status === "plan_to_watch" ? "Watchlist" : CATEGORY_LABELS[dup.category] || "Library"}</span></div>`
+    : `<button class="btn btn-sm btn-primary" data-add-online="${idx}" data-add-status="completed" ${adding ? "disabled" : ""}>${adding ? "Adding…" : "+ Watched"}</button>` +
+      `<button class="btn btn-sm" data-add-online="${idx}" data-add-status="plan_to_watch" ${adding ? "disabled" : ""}>+ Watchlist</button>`;
+  return `<article class="poster-card online-poster-card">
+      <div class="poster-card-art" ${opener}>
+        ${poster}
+      </div>
+      <div class="poster-card-text">
+        <div class="poster-card-title">${esc(r.title)}</div>
+        <div class="poster-card-meta"><span>${esc(meta)}</span></div>
+      </div>
+      <div class="online-actions">${actions}</div>
+    </article>`;
 }
 
 function renderOnlineResults(emptyMessage = "No online results found. Try another title or category.") {
@@ -1114,7 +1164,7 @@ function noResultsMessage(hasTmdbKey, type, isTrending = false) {
       : "No results found. Add a TMDB API key in Settings to search movies and shows.";
   }
   return isTrending
-    ? "Search for a title to discover matching movies, shows, and anime."
+    ? "Search above to discover titles."
     : "No results found. Try a different spelling or category.";
 }
 
@@ -1137,7 +1187,7 @@ async function loadTrending() {
     state.hasTmdbKey = cached.hasTmdbKey;
     state.onlinePage = cached.page || 1;
     state.onlineHasMore = Boolean(cached.hasMore);
-    $("#online-search-status").textContent = state.onlineResults.length + " popular titles";
+    $("#online-search-status").textContent = state.onlineResults.length ? `${state.onlineResults.length} popular titles` : "";
     $("#tmdb-key-hint").textContent = state.hasTmdbKey
       ? "Search powered by TMDB and Tenrai."
       : "Anime search uses Tenrai. Add a TMDB key in Settings for movies and shows.";
@@ -1148,7 +1198,7 @@ async function loadTrending() {
   searchLoading("Loading popular titles...");
   try {
     const data = await api("/api/trending?type=" + encodeURIComponent(type) + "&page=1");
-    if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
+        if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
     state.onlineResults = data.results || [];
     state.hasTmdbKey = data.has_tmdb_key;
     state.onlinePage = data.page || 1;
@@ -1157,7 +1207,7 @@ async function loadTrending() {
     $("#tmdb-key-hint").textContent = state.hasTmdbKey
       ? "Search powered by TMDB and Tenrai."
       : "Anime search uses Tenrai. Add a TMDB key in Settings for movies and shows.";
-    $("#online-search-status").textContent = state.onlineResults.length + " popular titles";
+    $("#online-search-status").textContent = state.onlineResults.length ? `${state.onlineResults.length} popular titles` : "";
     renderOnlineResults(noResultsMessage(state.hasTmdbKey, type, true));
   } catch {
     if (requestId !== state.searchRequestId) return;
@@ -1345,12 +1395,12 @@ function setupOnlineInfiniteScroll() {
 
 function setupHorizontalWheelScroll() {
   document.addEventListener("wheel", (event) => {
-    const strip = event.target.closest?.(".cast-strip, .continue-strip, .tab-bar, .search-type-pills");
-    if (!strip || strip.scrollWidth <= strip.clientWidth || event.shiftKey) return;
-    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-      strip.scrollLeft += event.deltaY;
-      event.preventDefault();
-    }
+    const strip = event.target.closest?.(".cast-strip, .continue-strip, .tab-bar, .search-type-pills, .poster-row.single-row, .poster-row.home-verdict-row");
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    strip.scrollLeft += delta * 2;
+    event.preventDefault();
   }, { passive: false });
 }
 
@@ -1445,12 +1495,8 @@ function renderDetailPage(id) {
     }
     document.title = `Title not found | MovieList`;
     $("#detail-page-body").innerHTML = `
-      <div class="detail-page-toolbar">
-        <button type="button" class="detail-back" id="btn-detail-back">← Back to your library</button>
-      </div>
       <div class="detail-not-found"><h1>Title not found</h1><p>It may have been removed from your library.</p></div>
     `;
-    $("#btn-detail-back").onclick = closeDetailPage;
     return;
   }
 
@@ -1489,9 +1535,6 @@ function renderDetailPage(id) {
     : "";
 
   $("#detail-page-body").innerHTML = `
-    <div class="detail-page-toolbar">
-      <button type="button" class="detail-back" id="btn-detail-back">← Back to ${state.detailReturnTab === "watchlist" ? "Watchlist" : state.detailReturnTab === "search" ? "Explore" : "your library"}</button>
-    </div>
     <div class="detail-hero" id="detail-hero">
       <div class="detail-hero-media">
         <div class="detail-hero-scrim" aria-hidden="true"></div>
@@ -1501,7 +1544,7 @@ function renderDetailPage(id) {
         </div>
       </div>
     </div>
-    <div class="detail-cols">
+          <div class="detail-cols">
       <div class="detail-main-col">
         <div class="detail-head">
           ${item.poster_url ? `<img class="detail-poster" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
@@ -1524,31 +1567,29 @@ function renderDetailPage(id) {
           ${seasonsHtml}
           <section class="detail-extras-section hidden" id="detail-cast-section" aria-label="Cast"></section>
           <section class="detail-extras-section hidden" id="detail-crew-section" aria-label="Crew"></section>
-          <section class="detail-meter-section">
-            ${meterPanelMarkup({ panelId: "detail-rating-panel", verdict: item.verdict })}
-          </section>
           <section class="detail-extras-section hidden" id="detail-recs-section" aria-label="Similar titles"></section>
-          <section class="detail-notes-section">
-            <label for="detail-notes" class="detail-section-title">Notes</label>
-            <textarea id="detail-notes" rows="4" placeholder="Add a quick note or favorite scene...">${esc(item.notes || "")}</textarea>
-            <span class="detail-notes-status" id="detail-notes-status" aria-live="polite"></span>
-          </section>
         </div>
       </div>
       <aside class="detail-side" aria-label="Actions and where to watch">
-        <button type="button" class="detail-side-watch" id="btn-watch-now">${item.playback_time > 10 ? `▶ Resume (${formatDuration(item.playback_time)})` : "▶ Watch"}</button>
-        <div class="detail-status-pills" role="group" aria-label="Watch status">
-          <input type="hidden" id="detail-status" value="${item.status}" />
-          <button type="button" class="status-pill primary${item.status === "completed" ? " active" : ""}" data-status-toggle>${item.status === "completed" ? "✓ Watched · Click to unmark" : "✓ Mark as Watched"}</button>
-          <div class="detail-secondary-actions">
-            <button type="button" class="status-pill${item.status === "plan_to_watch" ? " active" : ""}" data-status-val="plan_to_watch">+ Watchlist</button>
-            <button type="button" class="status-pill${item.status === "watching" ? " active" : ""}" data-status-val="watching">◉ Watching</button>
+        <section class="detail-side-card detail-actions-card" aria-label="Watch and library actions">
+          <button type="button" class="detail-side-watch" id="btn-watch-now">${item.playback_time > 10 ? `▶ Resume (${formatDuration(item.playback_time)})` : "▶ Watch"}</button>
+          <div class="detail-status-pills" role="group" aria-label="Watch status">
+            <input type="hidden" id="detail-status" value="${item.status}" />
+            <button type="button" class="status-pill primary${item.status === "completed" ? " active" : ""}" data-status-toggle>${item.status === "completed" ? "✓ Watched · Click to unmark" : "✓ Mark as Watched"}</button>
+            <div class="detail-secondary-actions">
+              <button type="button" class="status-pill${item.status === "plan_to_watch" ? " active" : ""}" data-status-val="plan_to_watch">+ Watchlist</button>
+              <button type="button" class="status-pill${item.status === "watching" ? " active" : ""}" data-status-val="watching">◉ Watching</button>
+            </div>
           </div>
-        </div>
+        </section>
         <div class="detail-providers-card hidden">
           <div class="detail-providers-row hidden" id="detail-providers"></div>
         </div>
+        <section class="detail-side-card detail-meter-side">
+          ${meterPanelMarkup({ panelId: "detail-rating-panel", verdict: item.verdict })}
+        </section>
       </aside>
+
     </div>
   `;
 
@@ -1572,18 +1613,12 @@ function renderDetailPage(id) {
   let selectedVerdict = item.verdict;
   let workingSeasons = JSON.parse(JSON.stringify(item.seasons_data || []));
   let saveTimer = null;
-  let notesSaveTimer = null;
   const saveStateEl = $("#detail-save-state");
 
   const setSaveIndicator = (text, stateClass = "") => {
-    const notesStatus = $("#detail-notes-status");
-    if (saveStateEl) {
+      if (saveStateEl) {
       saveStateEl.textContent = text;
       saveStateEl.className = `detail-save-state ${stateClass}`.trim();
-    }
-    if (notesStatus) {
-      notesStatus.textContent = text === "Saved" ? "Saved ✓" : text;
-      notesStatus.className = `detail-notes-status ${stateClass}`.trim();
     }
   };
 
@@ -1605,7 +1640,7 @@ function renderDetailPage(id) {
         body: JSON.stringify({
           status: statusVal,
           verdict: selectedVerdict,
-          notes: $("#detail-notes").value.trim() || null,
+          notes: item.notes || null,
           seasons_data: workingSeasons,
           current_season: currentSeason,
           current_episode: currentEpisode,
@@ -1633,8 +1668,8 @@ function renderDetailPage(id) {
     }
   };
 
-  $("#btn-detail-back").onclick = closeDetailPage;
-  bindMeterPanel($("#detail-rating-panel"), {
+  const meterPanel = $("#detail-rating-panel");
+  if (meterPanel) bindMeterPanel(meterPanel, {
     getVerdict: () => selectedVerdict,
     onSelect: (verdict) => {
       selectedVerdict = selectedVerdict === verdict ? null : verdict;
@@ -1646,18 +1681,21 @@ function renderDetailPage(id) {
   const statusToggle = $("#detail-page-body").querySelector("[data-status-toggle]");
   const statusButtons = [...$("#detail-page-body").querySelectorAll("[data-status-val]")];
   const syncStatusButtons = (status) => {
-    statusInput.value = status;
-    const done = status === "completed";
-    statusToggle.classList.toggle("active", done);
-    statusToggle.textContent = done ? "✓ Watched · Click to unmark" : "✓ Mark as Watched";
+    if (statusInput) statusInput.value = status;
+    if (statusToggle) {
+      const done = status === "completed";
+      statusToggle.classList.toggle("active", done);
+      statusToggle.textContent = done ? "✓ Watched · Click to unmark" : "✓ Mark as Watched";
+    }
     statusButtons.forEach((b) => b.classList.toggle("active", b.dataset.statusVal === status));
   };
-  statusToggle.addEventListener("click", () => {
+  if (statusToggle && statusInput) statusToggle.addEventListener("click", () => {
     const next = statusInput.value === "completed" ? "none" : "completed";
     syncStatusButtons(next);
     autoSaveDetail();
   });
   statusButtons.forEach((btn) => {
+    if (!btn || !statusInput) return;
     btn.addEventListener("click", () => {
       if (statusInput.value === btn.dataset.statusVal) return;
       syncStatusButtons(btn.dataset.statusVal);
@@ -1701,24 +1739,6 @@ function renderDetailPage(id) {
     };
   });
 
-  const notesEl = $("#detail-notes");
-  let lastSavedNotes = notesEl.value.trim();
-  notesEl.addEventListener("input", () => {
-    clearTimeout(notesSaveTimer);
-    notesSaveTimer = setTimeout(() => {
-      if (notesEl.value.trim() !== lastSavedNotes) {
-        lastSavedNotes = notesEl.value.trim();
-        autoSaveDetail();
-      }
-    }, 550);
-  });
-  notesEl.addEventListener("blur", () => {
-    clearTimeout(notesSaveTimer);
-    if (notesEl.value.trim() !== lastSavedNotes) {
-      lastSavedNotes = notesEl.value.trim();
-      autoSaveDetail();
-    }
-  });
 }
 
 const CINELITE_ORIGIN = "https://embed.cinelite.st";
@@ -1793,9 +1813,33 @@ function formatDuration(sec) {
   return `${m}:${String(rem).padStart(2, "0")}`;
 }
 
-function getWatchSeasonsList(item) {
-  if (item.seasons_data && item.seasons_data.length > 0) {
-    return item.seasons_data;
+function getWatchSeasonsList(item, extras = null) {
+  const saved = Array.isArray(item.seasons_data) ? item.seasons_data : [];
+  const isAnime = item.category === "anime_show";
+  if (isAnime) {
+    const total = Math.max(1, Number(extras?.episode_count) || Number(item.total_episodes) || 1);
+    const prior = saved.find((season) => Number(season.season) === 1);
+    return [{
+      season: 1,
+      name: "Episodes",
+      total_episodes: total,
+      watched_episodes: Math.min(total, Math.max(0, Number(prior?.watched_episodes ?? item.current_episode) || 0)),
+    }];
+  }
+  if (Array.isArray(extras?.stream_seasons) && extras.stream_seasons.length) {
+    return extras.stream_seasons.map((season) => {
+      const prior = saved.find((entry) => Number(entry.season) === Number(season.season));
+      const total = Math.max(1, Number(season.total_episodes) || 1);
+      return {
+        season: Number(season.season),
+        name: season.name || `Season ${season.season}`,
+        total_episodes: total,
+        watched_episodes: Math.min(total, Math.max(0, Number(prior?.watched_episodes) || 0)),
+      };
+    });
+  }
+  if (saved.length > 0) {
+    return saved;
   }
   return [{ season: 1, name: "Season 1", total_episodes: Math.max(1, item.total_episodes || 1), watched_episodes: item.current_episode || 0 }];
 }
@@ -1834,7 +1878,7 @@ function buildWatchUrl(item, embedId, season, episode, quality, resumeTime = 0) 
 }
 
 function populateWatchEpisodeSelects() {
-  const controls = $("#watch-episode-controls");
+  const controls = $("#watch-episode-step-controls");
   if (!watchState.isShow) {
     controls.classList.add("hidden");
     return;
@@ -1842,9 +1886,10 @@ function populateWatchEpisodeSelects() {
   controls.classList.remove("hidden");
   const seasonSel = $("#watch-season-select");
   const epSel = $("#watch-episode-select");
+  const seasonShell = $("#watch-season-shell");
 
   if (watchState.isAnime) {
-    seasonSel.classList.add("hidden");
+    seasonShell.classList.add("hidden");
     const totalEps = Math.max(
       1,
       watchState.seasons.reduce((sum, s) => sum + (s.total_episodes || 0), 0) || watchState.episode
@@ -1854,7 +1899,7 @@ function populateWatchEpisodeSelects() {
       return `<option value="${ep}"${ep === watchState.episode ? " selected" : ""}>Ep ${ep}</option>`;
     }).join("");
   } else {
-    seasonSel.classList.remove("hidden");
+    seasonShell.classList.remove("hidden");
     seasonSel.innerHTML = watchState.seasons
       .map((s) => `<option value="${s.season}"${s.season === watchState.season ? " selected" : ""}>S${s.season}</option>`)
       .join("");
@@ -2106,7 +2151,7 @@ function toggleWatchEpisodePanel(force) {
 }
 
 async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = null) {
-  const item = state.items.find((i) => i.id === itemId);
+  let item = state.items.find((i) => i.id === itemId);
   if (!item) return;
 
   let extras = state.extrasCache.get(item.id);
@@ -2134,9 +2179,37 @@ async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = n
     return;
   }
 
-  const seasons = getWatchSeasonsList(item);
-  const initialSeason = overrideSeason || item.current_season || (seasons[0] ? seasons[0].season : 1);
-  const initialEpisode = overrideEpisode || Math.max(1, item.current_episode || 1);
+  const seasons = getWatchSeasonsList(item, extras);
+  if (isShow && seasons.length) {
+    const totalEpisodes = seasons.reduce((sum, season) => sum + Number(season.total_episodes || 0), 0);
+    const sameData = JSON.stringify(item.seasons_data || []) === JSON.stringify(seasons);
+    if (!sameData || Number(item.total_episodes) !== totalEpisodes || Number(item.total_seasons) !== seasons.length) {
+      try {
+        const updated = await api(`/api/items/${item.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            seasons_data: seasons,
+            total_seasons: seasons.length,
+            total_episodes: totalEpisodes,
+          }),
+        });
+        item = updated;
+        const index = state.items.findIndex((entry) => entry.id === updated.id);
+        if (index !== -1) state.items[index] = updated;
+      } catch {
+        // Keep the freshly fetched season list available in the player this time.
+      }
+    }
+  }
+  const requestedSeason = overrideSeason || item.current_season || (seasons[0] ? seasons[0].season : 1);
+  const initialSeason = seasons.some((season) => Number(season.season) === Number(requestedSeason))
+    ? Number(requestedSeason)
+    : Number(seasons[0]?.season) || 1;
+  const selectedSeason = seasons.find((season) => Number(season.season) === initialSeason);
+  const initialEpisode = Math.max(1, Math.min(
+    Number(selectedSeason?.total_episodes) || 1,
+    Number(overrideEpisode) || Number(item.current_episode) || 1,
+  ));
   const isSameEpisode = initialSeason === (item.current_season || 1) && initialEpisode === Math.max(1, item.current_episode || 1);
   const resumeTime = isSameEpisode && item.playback_time > 5 ? item.playback_time : 0;
 
@@ -2147,7 +2220,7 @@ async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = n
   watchState.isShow = isShow;
   watchState.isAnime = isAnime;
   watchState.embedId = embedId;
-  watchState.seasons = seasons.map((s) => ({ ...s }));
+  watchState.seasons = getWatchSeasonsList(item, extras).map((s) => ({ ...s }));
   watchState.lastSavedTime = resumeTime;
   watchState.lastSyncedAt = 0;
   watchState.trackerBusy = false;
@@ -2157,6 +2230,8 @@ async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = n
   $("#watch-quality-select").value = savedQuality;
   watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
+  $("#watch-episode-nav").classList.remove("hidden");
+  $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
   $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
   const saveWatchlistBtn = $("#btn-watch-save-watchlist");
   if (saveWatchlistBtn) saveWatchlistBtn.classList.add("hidden");
@@ -2182,8 +2257,8 @@ async function openWatchForExternal(entry, providedExtras = null) {
   let embedId = !isAnime && entry.external_id ? String(entry.external_id) : null;
   let extras = providedExtras || null;
 
-  if (isAnime && (!extras || !extras.anilist_id)) {
-    showToast(`Finding stream for ${entry.title}…`);
+  if ((isAnime && (!extras || !extras.anilist_id)) || (isShow && (!extras || !extras.stream_seasons?.length))) {
+    if (isAnime) showToast(`Finding stream for ${entry.title}…`);
     try {
       const params = new URLSearchParams({
         source: entry.external_source || "",
@@ -2211,16 +2286,18 @@ async function openWatchForExternal(entry, providedExtras = null) {
   }
 
   const totalSeasons = Math.max(1, Number(entry.total_seasons) || 1);
-  const totalEpisodes = Math.max(1, Number(entry.total_episodes) || 1);
+  const totalEpisodes = Math.max(1, Number(extras?.episode_count) || Number(entry.total_episodes) || 1);
   const seasons = isShow
     ? isAnime
       ? [{ season: 1, name: "Episodes", total_episodes: totalEpisodes, watched_episodes: 0 }]
-      : Array.from({ length: totalSeasons }, (_, i) => ({
-          season: i + 1,
-          name: `Season ${i + 1}`,
-          total_episodes: totalSeasons === 1 ? totalEpisodes : Math.max(1, Math.ceil(totalEpisodes / totalSeasons)),
-          watched_episodes: 0,
-        }))
+      : extras?.stream_seasons?.length
+        ? extras.stream_seasons.map((season) => ({ ...season, watched_episodes: 0 }))
+        : Array.from({ length: totalSeasons }, (_, i) => ({
+            season: i + 1,
+            name: `Season ${i + 1}`,
+            total_episodes: totalSeasons === 1 ? totalEpisodes : Math.max(1, Math.ceil(totalEpisodes / totalSeasons)),
+            watched_episodes: 0,
+          }))
     : [];
 
   watchState.itemId = null;
@@ -2240,7 +2317,9 @@ async function openWatchForExternal(entry, providedExtras = null) {
   $("#watch-quality-select").value = savedQuality;
   watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
-  $("#btn-watch-episodes").classList.add("hidden");
+  $("#watch-episode-nav").classList.remove("hidden");
+  $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
+  $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
   const saveWatchlistBtn = $("#btn-watch-save-watchlist");
   if (saveWatchlistBtn) {
     saveWatchlistBtn.classList.remove("hidden");
@@ -2424,11 +2503,6 @@ function openTrailerModal(title, youtubeKey) {
   clearTimeout(trailerState.loadTimer);
   trailerState.loadTimer = setTimeout(() => setPlayerLoading("#trailer-loading-overlay", false), 7000);
   $("#trailer-frame").src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(cleanKey)}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${originParam}`;
-  const extLink = $("#trailer-external-link");
-  if (extLink) {
-    extLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(cleanKey)}`;
-    extLink.classList.remove("hidden");
-  }
   $("#trailer-modal-card").classList.remove("is-theater");
   $("#btn-trailer-theater").setAttribute("aria-pressed", "false");
   $("#trailer-modal").classList.remove("hidden");
@@ -2450,11 +2524,6 @@ function closeTrailerModal() {
   $("#trailer-modal").classList.add("hidden");
   unlockPageScroll();
   $("#trailer-frame").src = "";
-  const extLink = $("#trailer-external-link");
-  if (extLink) {
-    extLink.href = "#";
-    extLink.classList.add("hidden");
-  }
   $("#trailer-modal-card").classList.remove("is-theater");
   $("#btn-trailer-theater").setAttribute("aria-pressed", "false");
 }
@@ -2534,7 +2603,7 @@ async function addExternalTitle(entry, status, btn, verdict = null) {
 }
 
 function castStripMarkup(title, people, { hint = "", emptyText = "" } = {}) {
-  const items = (people || []).slice(0, 18);
+  const items = people || [];
   return `<div class="cast-block">
     <div class="section-header cast-header">
       <h3 class="detail-section-title">${esc(title)}</h3>
@@ -2691,6 +2760,10 @@ function renderExplorePreview() {
       </div>
     </div>`;
 
+  const previewHero = $("#explore-hero");
+  const previewGlowImage = safeExternalHref(extras.backdrop_url);
+  if (previewHero && previewGlowImage) previewHero.style.setProperty("--detail-glow-image", `url("${previewGlowImage}")`);
+
   $("#btn-back-explore-preview").onclick = closeExplorePreview;
   const previewWatchBtn = $("#btn-preview-watch");
   if (previewWatchBtn) {
@@ -2823,7 +2896,7 @@ function closeExplorePreview() {
   if (window.location.pathname.startsWith("/explore/")) {
     history.replaceState({ movieListTab: returnTab }, "", "/");
   }
-  switchTab(returnTab, { updateRoute: false });
+  switchTabImpl(returnTab, { updateRoute: false });
   if (trigger?.isConnected) trigger.focus();
 }
 
@@ -2871,6 +2944,11 @@ async function loadDetailExtras(item) {
   const metaLine = $("#detail-meta-line");
   const heroMedia = $(".detail-hero-media");
   if (heroMedia && extras.backdrop_url) {
+    const hero = $("#detail-hero");
+    const detailBody = $("#detail-page-body");
+    const glowImage = safeExternalHref(extras.backdrop_url);
+    if (hero && glowImage) hero.style.setProperty("--detail-glow-image", `url("${glowImage}")`);
+    if (detailBody && glowImage) detailBody.style.setProperty("--detail-backdrop-image", `url("${glowImage}")`);
     let backdrop = heroMedia.querySelector(".detail-hero-backdrop");
     if (!backdrop) {
       backdrop = document.createElement("img");
@@ -3096,6 +3174,15 @@ async function loadMorePersonCredits(personId) {
   }
 }
 
+function syncStickyHeights() {
+  const topbar = document.querySelector(".topbar");
+  const controls = document.querySelector("#controls-bar");
+  const topH = topbar ? topbar.offsetHeight : 70;
+  const controlsH = controls && !controls.classList.contains("hidden") ? controls.offsetHeight : 0;
+  document.documentElement.style.setProperty("--topbar-h", `${topH}px`);
+  document.documentElement.style.setProperty("--controls-h", `${controlsH}px`);
+}
+
 function initEvents() {
   document.addEventListener("error", (event) => {
     const image = event.target;
@@ -3120,16 +3207,19 @@ function initEvents() {
   // Brand returns to the library's Movies home.
   $("#brand-home").addEventListener("click", (event) => {
     event.preventDefault();
-    switchTab("movie");
+    switchTabImpl("movie");
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
+  syncStickyHeights();
+  window.addEventListener("resize", syncStickyHeights);
+
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => switchTabImpl(btn.dataset.tab));
   });
   const libSearchBtn = $("#btn-library-search");
-  if (libSearchBtn) libSearchBtn.addEventListener("click", () => switchTab("search"));
+  if (libSearchBtn) libSearchBtn.addEventListener("click", () => switchTabImpl("search"));
 
   // Delegated card/list/search clicks
   document.addEventListener("click", (e) => {
@@ -3159,7 +3249,7 @@ function initEvents() {
     const goExplore = e.target.closest("[data-go-explore]");
     if (goExplore) {
       e.preventDefault();
-      return switchTab("search");
+      return switchTabImpl("search");
     }
     const preview = e.target.closest("[data-preview-online]");
     if (preview) {
@@ -3242,16 +3332,6 @@ function initEvents() {
     localStorage.setItem("ml_sort", state.sort);
     state.homeView = false;
     renderLibrary();
-  });
-
-  document.querySelectorAll(".view-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === state.view);
-    btn.addEventListener("click", () => {
-      state.view = btn.dataset.view;
-      localStorage.setItem("ml_view", state.view);
-      document.querySelectorAll(".view-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      renderLibrary();
-    });
   });
 
   // Watchlist Randomizer
@@ -3423,7 +3503,6 @@ function initEvents() {
           total_episodes: Number(fd.get("total_episodes") || 1),
           poster_url: fd.get("poster_url") || null,
           genres,
-          notes: fd.get("notes") || null,
         }),
       });
       e.target.reset();
@@ -3431,7 +3510,7 @@ function initEvents() {
       $("#manual-modal").classList.add("hidden");
       unlockPageScroll();
       await loadAll();
-      switchTab(created.status === "plan_to_watch" ? "watchlist" : created.category);
+      switchTabImpl(created.status === "plan_to_watch" ? "watchlist" : created.category);
       showToast(`Added "${created.title}"`);
     } catch (err) {
       error.textContent = `Could not add title: ${err.message}`;
@@ -3738,7 +3817,7 @@ function initEvents() {
       if (state.page === "library" && $("#library-search-input") && controls && !controls.classList.contains("hidden")) {
         $("#library-search-input").focus();
       } else {
-        switchTab("search");
+        switchTabImpl("search");
       }
     }
   });
@@ -3760,6 +3839,6 @@ if (initialExploreItem) {
   state.detailReturnTab = state.tab;
   openDetailPage(initialDetailId, { fromRoute: true });
 } else {
-  switchTab(state.tab);
+  switchTabImpl(state.tab);
 }
 loadAll();

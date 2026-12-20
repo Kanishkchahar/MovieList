@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="icon" type="image/svg+xml" href="/movielist-mark.svg?v=4" />
   <link rel="icon" type="image/png" sizes="128x128" href="/movielist-mark-128.png?v=4" />
-  <link rel="stylesheet" href="/styles.css?v=49" />
+  <link rel="stylesheet" href="/styles.css?v=150" />
 </head>
 <body>
   <div class="app-shell">
@@ -45,19 +45,11 @@
       <!-- Search Tab View -->
       <section class="search-view hidden" id="search-view">
         <div class="search-hero">
-          <p class="search-eyebrow">YOUR NEXT FAVORITE</p>
-          <h1>Find your next watch</h1>
-          <p>Search your library or discover movies, shows, and anime from across the web.</p>
+          <h1>Explore</h1>
+          <p>Search your library or discover movies, shows, and anime.</p>
         </div>
 
         <div class="search-panel">
-          <div class="search-type-pills" id="search-type-pills" role="group" aria-label="Filter Explore by category">
-            <button type="button" class="pill active" data-search-type="all">All</button>
-            <button type="button" class="pill" data-search-type="movie">Movies</button>
-            <button type="button" class="pill" data-search-type="show">Shows</button>
-            <button type="button" class="pill" data-search-type="anime_show">Anime</button>
-            <button type="button" class="pill" data-search-type="anime_movie">Anime Films</button>
-          </div>
           <form class="search-input-wrap" id="search-form" role="search">
             <div class="search-input-shell">
               <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
@@ -71,7 +63,14 @@
               <button type="button" class="search-clear" id="btn-clear-search" aria-label="Clear search" hidden>&times;</button>
             </div>
           </form>
-          <p class="search-tip" id="tmdb-key-hint">Search your library instantly, then discover movies, shows, and anime with TMDB and Tenrai.</p>
+          <div class="search-type-pills" id="search-type-pills" role="group" aria-label="Filter Explore by category">
+            <button type="button" class="pill active" data-search-type="all">All</button>
+            <button type="button" class="pill" data-search-type="movie">Movies</button>
+            <button type="button" class="pill" data-search-type="show">Shows</button>
+            <button type="button" class="pill" data-search-type="anime_show">Anime</button>
+            <button type="button" class="pill" data-search-type="anime_movie">Anime Films</button>
+          </div>
+          <p class="search-tip" id="tmdb-key-hint">Search powered by TMDB and Tenrai.</p>
           <div class="recent-searches hidden" id="recent-searches" aria-label="Recent searches"></div>
         </div>
 
@@ -83,7 +82,7 @@
             </div>
             <span class="section-hint" id="local-search-count" aria-live="polite">0 matches</span>
           </div>
-          <div class="media-grid" id="local-search-results"></div>
+          <div class="poster-row" id="local-search-results"></div>
         </div>
 
         <div class="search-results-block" id="online-search-block">
@@ -94,7 +93,7 @@
             </div>
             <span class="section-hint" id="online-search-status" role="status" aria-live="polite">Loading popular titles...</span>
           </div>
-          <div class="online-grid" id="online-search-results"></div>
+          <div class="poster-row" id="online-search-results"></div>
           <div class="online-pagination" id="online-pagination">
             <span class="online-pagination-status" id="online-pagination-status" role="status" aria-live="polite"></span>
           </div>
@@ -155,11 +154,6 @@
               </select>
               <span class="select-chevron" aria-hidden="true"></span>
             </span>
-
-            <div class="view-toggle" role="group" aria-label="View mode">
-              <button class="view-btn active" data-view="grid" title="Poster Grid">Grid</button>
-              <button class="view-btn" data-view="list" title="Compact List">List</button>
-            </div>
           </div>
         </div>
 
@@ -239,10 +233,6 @@
           <span>Genres (comma separated)</span>
           <input type="text" name="genres" placeholder="Sci-Fi, Thriller" />
         </label>
-        <label>
-          <span>Notes</span>
-          <textarea name="notes" rows="2" placeholder="Optional thoughts..."></textarea>
-        </label>
         <p class="form-error hidden" id="manual-add-error" role="alert"></p>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary">Save to Library</button>
@@ -296,9 +286,9 @@
           <button type="button" class="trailer-player-action" id="btn-trailer-reload" title="Reload trailer">↻ <span>Reload</span></button>
           <button type="button" class="trailer-player-action" id="btn-trailer-theater" aria-pressed="false" title="Toggle theater mode (T)">Theater</button>
           <button type="button" class="trailer-player-action" id="btn-trailer-fullscreen" title="Enter full screen (F)">⛶ <span>Full screen</span></button>
-          <button class="modal-close" id="close-trailer-modal" aria-label="Close trailer">&times;</button>
         </div>
       </div>
+      <button class="modal-close player-close-only" id="close-trailer-modal" aria-label="Close trailer">&times;</button>
       <div class="trailer-embed-wrap" id="trailer-stage">
         <div class="player-loading-overlay" id="trailer-loading-overlay" aria-live="polite">
           <span class="player-spinner" aria-hidden="true"></span>
@@ -318,7 +308,6 @@
         <span>Trailer preview</span>
         <span class="player-footer-sep">•</span>
         <span class="player-shortcuts"><kbd>T</kbd> Theater <kbd>F</kbd> Full screen <kbd>Esc</kbd> Close</span>
-        <a id="trailer-external-link" class="trailer-external-link hidden" href="#" target="_blank" rel="noopener noreferrer">Open on YouTube ↗</a>
       </div>
     </div>
   </div>
@@ -332,25 +321,6 @@
           <h3 id="watch-modal-title">Watch</h3>
         </div>
         <div class="watch-controls-cluster">
-          <div class="watch-episode-controls hidden" id="watch-episode-controls">
-            <button type="button" class="trailer-player-action" id="btn-watch-prev-ep" title="Previous episode ([)">‹ Prev</button>
-            <span class="select-shell watch-select-shell">
-              <select id="watch-season-select" class="watch-select" aria-label="Select season"></select>
-              <span class="select-chevron" aria-hidden="true"></span>
-            </span>
-            <span class="select-shell watch-select-shell">
-              <select id="watch-episode-select" class="watch-select" aria-label="Select episode"></select>
-              <span class="select-chevron" aria-hidden="true"></span>
-            </span>
-            <button type="button" class="trailer-player-action" id="btn-watch-next-ep" title="Next episode (])">Next ›</button>
-          </div>
-          <span class="select-shell watch-select-shell">
-            <select id="watch-source-select" class="watch-select" aria-label="Stream source" title="Stream source">
-              <option value="cinelite">CineLite</option>
-              <option value="videasy">Videasy</option>
-            </select>
-            <span class="select-chevron" aria-hidden="true"></span>
-          </span>
           <span class="select-shell watch-select-shell">
             <select id="watch-quality-select" class="watch-select" aria-label="Preferred quality" title="Starting quality">
               <option value="1080p">1080p</option>
@@ -366,14 +336,35 @@
           <button type="button" class="trailer-player-action watch-save-action hidden" id="btn-watch-save-watchlist" title="Add this title to your Watchlist">+ Watchlist</button>
           <button type="button" class="trailer-player-action hidden" id="btn-watch-fallback" title="CineLite did not load. Switch to Videasy">Try Videasy</button>
           <button type="button" class="trailer-player-action" id="btn-watch-reload" title="Reload stream if stalled">↻ <span>Reload</span></button>
-          <button type="button" class="trailer-player-action hidden" id="btn-watch-episodes" aria-controls="watch-episode-panel" aria-expanded="false" title="Episode tracker (E)">Episodes</button>
           <button type="button" class="trailer-player-action" id="btn-watch-theater" aria-pressed="false" title="Toggle theater mode (T)">Theater</button>
           <button type="button" class="trailer-player-action" id="btn-watch-fullscreen" title="Enter full screen (F)">⛶ <span>Full screen</span></button>
-          <button class="modal-close" id="close-watch-modal" aria-label="Close player">&times;</button>
         </div>
       </div>
+      <button class="modal-close player-close-only" id="close-watch-modal" aria-label="Close player">&times;</button>
       <div class="watch-player-body">
         <div class="watch-player-main">
+          <div class="watch-episode-nav" id="watch-episode-nav" aria-label="Player controls">
+            <span class="select-shell watch-select-shell watch-source-shell">
+              <select id="watch-source-select" class="watch-select" aria-label="Stream source" title="Stream source">
+                <option value="cinelite">CineLite</option>
+                <option value="videasy">Videasy</option>
+              </select>
+              <span class="select-chevron" aria-hidden="true"></span>
+            </span>
+            <div class="watch-episode-step-controls hidden" id="watch-episode-step-controls">
+              <button type="button" class="trailer-player-action" id="btn-watch-prev-ep" title="Previous episode ([)">‹ Prev</button>
+              <span class="select-shell watch-select-shell" id="watch-season-shell">
+                <select id="watch-season-select" class="watch-select" aria-label="Select season"></select>
+                <span class="select-chevron" aria-hidden="true"></span>
+              </span>
+              <span class="select-shell watch-select-shell">
+                <select id="watch-episode-select" class="watch-select" aria-label="Select episode"></select>
+                <span class="select-chevron" aria-hidden="true"></span>
+              </span>
+              <button type="button" class="trailer-player-action" id="btn-watch-next-ep" title="Next episode (])">Next ›</button>
+              <button type="button" class="trailer-player-action" id="btn-watch-episodes" aria-controls="watch-episode-panel" aria-expanded="false" title="Episode tracker (E)">Episodes</button>
+            </div>
+          </div>
           <div class="trailer-embed-wrap" id="watch-stage">
             <div class="player-loading-overlay" id="watch-loading-overlay" aria-live="polite">
               <span class="player-spinner" aria-hidden="true"></span>
@@ -383,6 +374,7 @@
               id="watch-frame"
               src=""
               title="CineLite Player"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
               allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation"
               allowfullscreen
             ></iframe>
@@ -410,6 +402,6 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
-  <script src="/app.js?v=27"></script>
+  <script src="/app.js?v=61"></script>
 </body>
 </html>

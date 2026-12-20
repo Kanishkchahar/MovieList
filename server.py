@@ -709,7 +709,7 @@ def jikan_result(item: dict) -> dict:
 
 
 def jikan_search(query: str, search_type: str, page: int) -> tuple[list[dict], bool]:
-    if search_type not in ("all", "anime_show", "anime_movie") or not query.strip():
+    if search_type not in ("all", "anime", "anime_show", "anime_movie") or not query.strip():
         return [], False
     params = [("q", query), ("limit", "10"), ("page", str(page)), ("sfw", "true")]
     if search_type == "anime_show":
@@ -955,6 +955,8 @@ def _fetch_item_extras_uncached(item: dict, source: str, external_id: str) -> di
         "external_id": external_id or None,
         "anilist_id": None,
         "backdrop_url": None,
+        "stream_seasons": [],
+        "episode_count": None,
     }
     if not external_id and source != "jikan":
         api_key = get_tmdb_key()
@@ -1135,6 +1137,16 @@ def _fetch_item_extras_uncached(item: dict, source: str, external_id: str) -> di
             "external_id": external_id,
             "anilist_id": None,
             "backdrop_url": "https://image.tmdb.org/t/p/w1280" + data["backdrop_path"] if data.get("backdrop_path") else None,
+            "stream_seasons": [
+                {
+                    "season": int(season.get("season_number") or 0),
+                    "name": season.get("name") or f"Season {season.get('season_number')}",
+                    "total_episodes": int(season.get("episode_count") or 0),
+                }
+                for season in (data.get("seasons") or [])
+                if int(season.get("season_number") or 0) > 0 and int(season.get("episode_count") or 0) > 0
+            ],
+            "episode_count": int(data.get("number_of_episodes") or 0) or None,
         }
 
     if source == "jikan":
@@ -1196,6 +1208,8 @@ def _fetch_item_extras_uncached(item: dict, source: str, external_id: str) -> di
             "external_id": external_id,
             "anilist_id": anilist_id,
             "backdrop_url": None,
+            "stream_seasons": [],
+            "episode_count": int(full.get("episodes") or 0) or None,
         }
 
     return empty
@@ -1302,7 +1316,7 @@ def fetch_trending(api_key: str, search_type: str, page: int = 1) -> tuple[list[
 
     want_movie = search_type in ("all", "movie")
     want_tv = search_type in ("all", "show")
-    want_anime = search_type in ("all", "anime_show", "anime_movie")
+    want_anime = search_type in ("all", "anime", "anime_show", "anime_movie")
 
     def trending_tmdb(kind: str) -> tuple[list[dict], bool]:
         if not api_key.strip():
@@ -1316,11 +1330,11 @@ def fetch_trending(api_key: str, search_type: str, page: int = 1) -> tuple[list[
             return [], False
         category = "movie" if kind == "movie" else "show"
         total_pages = min(500, max(1, int(response.get("total_pages") or 1)))
-        results = [tmdb_result(item, category) for item in response.get("results", [])[:6]]
+        results = [tmdb_result(item, category) for item in response.get("results", [])[:20]]
         return results, page < total_pages
 
     def trending_anime() -> tuple[list[dict], bool]:
-        params = [("limit", "6"), ("page", str(page)), ("sfw", "true")]
+        params = [("limit", "20"), ("page", str(page)), ("sfw", "true")]
         if search_type == "anime_movie":
             params.insert(0, ("type", "movie"))
         else:
