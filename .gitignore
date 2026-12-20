@@ -1,0 +1,23 @@
+# Local environment variables
+.env
+.env.*
+!.env.example
+
+# Python bytecode and environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local SQLite data and journal files
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Local workspace metadata
+.freebuff/
+
+# Build output
+/target/

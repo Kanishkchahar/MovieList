@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="MovieList play mark">
+  <rect width="64" height="64" rx="16" fill="#09090b"/>
+  <ellipse cx="23" cy="32" rx="15" ry="22" fill="#fff"/>
+  <ellipse cx="45" cy="32" rx="13" ry="22" fill="#fff"/>
+  <path d="M40 22 53 32 40 42Z" fill="#09090b"/>
+</svg>

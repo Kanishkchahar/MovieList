@@ -1,0 +1,3765 @@
+const VALID_TABS = new Set(["movie", "show", "anime_show", "anime_movie", "watchlist", "search"]);
+const VALID_VIEWS = new Set(["grid", "list"]);
+const VALID_SORTS = new Set(["updated", "verdict", "year", "title"]);
+
+const state = {
+  tab: VALID_TABS.has(localStorage.getItem("ml_tab")) ? localStorage.getItem("ml_tab") : "movie",
+  view: VALID_VIEWS.has(localStorage.getItem("ml_view")) ? localStorage.getItem("ml_view") : "grid",
+  page: "library",
+  detailId: null,
+  personId: null,
+  detailReturnTab: null,
+  personReturnDetailId: null,
+  sort: VALID_SORTS.has(localStorage.getItem("ml_sort")) ? localStorage.getItem("ml_sort") : "updated",
+  statusFilter: "not_watchlist",
+  verdictFilter: "all",
+  genreFilter: "all",
+  items: [],
+  libraryLoaded: false,
+  stats: null,
+  onlineResults: [],
+  onlinePage: 0,
+  onlineHasMore: false,
+  onlineLoadingMore: false,
+  onlineMoreError: false,
+  hasTmdbKey: true,
+  searchRequestId: 0,
+  searchType: "all",
+  tabQueries: { movie: "", show: "", anime_show: "", anime_movie: "", watchlist: "" },
+  trendingCache: {},
+  searchCache: new Map(),
+  extrasCache: new Map(),
+  personCache: new Map(),
+  searchController: null,
+  loadMoreController: null,
+  addingResults: new Set(),
+  lockedScrollY: null,
+  lockedBodyStyles: null,
+  previewItem: null,
+  previewVerdict: null,
+  previewRequestId: 0,
+  previewTrigger: null,
+  homeView: true,
+  rowFilter: null,
+  providerFilter: "all",
+  providerMap: new Map(),
+  providerLoading: new Set(),
+};
+
+const CATEGORY_LABELS = {
+  movie: "Movie",
+  show: "Show",
+  anime_show: "Anime Show",
+  anime_movie: "Anime Movie",
+};
+
+const VERDICT_LABELS = {
+  perfection: "Perfection",
+  go_for_it: "Go For It",
+  timepass: "Timepass",
+  skip_it: "Skip It",
+};
+
+const VERDICT_FILL = {
+  skip_it: 25,
+  timepass: 50,
+  go_for_it: 75,
+  perfection: 100,
+};
+const METER_TIERS = ["skip_it", "timepass", "go_for_it", "perfection"];
+
+function meterPanelMarkup({ panelId, verdict }) {
+  const fill = verdict ? VERDICT_FILL[verdict] || 0 : 0;
+  return `
+      <section class="meter-panel" id="${panelId}" data-verdict="${verdict || ""}" data-preview="${verdict || ""}" aria-label="Your personal MovieList meter">
+        <div class="meter-head">
+          <h2 class="meter-title">MovieList Meter</h2>
+        </div>
+        <div class="meter-stage">
+          <div class="meter-gauge" role="img" aria-label="${verdict ? `Your verdict: ${VERDICT_LABELS[verdict]}, ${fill}%` : "Choose a verdict"}">
+            <svg viewBox="0 0 260 150" aria-hidden="true">
+              <path class="meter-track" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100"></path>
+              ${METER_TIERS.map((key, i) => `<path class="meter-seg seg-${key}" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100" stroke-dasharray="22 78" stroke-dashoffset="${-(i * 25) - 1.5}"></path>`).join("\n              ")}
+            </svg>
+            <div class="meter-readout">
+              <strong data-meter-label>${verdict ? VERDICT_LABELS[verdict] : "Unrated"}</strong>
+              <span data-meter-pct>${verdict ? `Your verdict · ${fill}%` : "Pick a verdict"}</span>
+            </div>
+          </div>
+        </div>
+        <div class="meter-legend" role="group" aria-label="Choose your verdict">
+          ${METER_TIERS.map((key) => `
+            <button type="button" class="meter-verdict tier-${key}${verdict === key ? " active" : ""}" data-verdict="${key}" aria-pressed="${verdict === key}">
+              <i class="meter-dot" aria-hidden="true"></i>
+              <span class="meter-verdict-label">${VERDICT_LABELS[key]}</span>
+            </button>
+          `).join("")}
+        </div>
+      </section>`;
+}
+
+function bindMeterPanel(panel, { getVerdict, onSelect }) {
+  if (!panel) return null;
+  const pctEl = panel.querySelector("[data-meter-pct]");
+  const labelEl = panel.querySelector("[data-meter-label]");
+  const gaugeEl = panel.querySelector(".meter-gauge");
+  const buttons = [...panel.querySelectorAll(".meter-verdict")];
+  const show = (verdict, preview = false) => {
+    const has = Boolean(verdict);
+    const fill = verdict ? VERDICT_FILL[verdict] || 0 : 0;
+    labelEl.textContent = has ? VERDICT_LABELS[verdict] : "Unrated";
+    pctEl.textContent = has ? `${preview ? "Preview" : "Your verdict"} · ${fill}%` : "Pick a verdict";
+    panel.dataset.preview = verdict || "";
+    gaugeEl.setAttribute("aria-label", has ? `${preview ? "Preview" : "Your verdict"}: ${VERDICT_LABELS[verdict]}, ${fill}%` : "Choose a verdict");
+  };
+  const refresh = () => {
+    const current = getVerdict();
+    panel.dataset.verdict = current || "";
+    buttons.forEach((btn) => {
+      const active = btn.dataset.verdict === current;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    show(current);
+  };
+  buttons.forEach((btn) => {
+    const preview = () => show(btn.dataset.verdict, true);
+    const restore = () => show(getVerdict());
+    btn.addEventListener("mouseenter", preview);
+    btn.addEventListener("mouseleave", restore);
+    btn.addEventListener("focus", preview);
+    btn.addEventListener("blur", restore);
+    btn.addEventListener("click", () => {
+      onSelect(btn.dataset.verdict);
+      if (btn.isConnected) refresh();
+    });
+  });
+  refresh();
+  return { refresh };
+}
+
+const $ = (sel) => document.querySelector(sel);
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const EMPTY_SEARCH_CACHE_TTL_MS = 45 * 1000;
+
+function lockPageScroll() {
+  if (state.lockedScrollY === null) {
+    state.lockedScrollY = window.scrollY || window.pageYOffset || 0;
+    const body = document.body;
+    state.lockedBodyStyles = {
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    };
+    body.style.position = "fixed";
+    body.style.top = `-${state.lockedScrollY}px`;
+    body.style.left = "0";
+    body.style.right = "0";
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+  }
+  document.documentElement.classList.add("modal-open");
+  document.body.classList.add("modal-open");
+}
+
+function unlockPageScroll() {
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  document.documentElement.classList.remove("modal-open");
+  document.body.classList.remove("modal-open");
+  if (state.lockedScrollY !== null) {
+    const restoreY = state.lockedScrollY;
+    const oldStyles = state.lockedBodyStyles || {};
+    for (const [property, value] of Object.entries(oldStyles)) {
+      document.body.style[property] = value;
+    }
+    state.lockedScrollY = null;
+    state.lockedBodyStyles = null;
+    window.scrollTo(0, restoreY);
+  }
+}
+
+function preventBackgroundModalScroll(event) {
+  const backdrop = event.target.closest?.(".modal-backdrop:not(.hidden)");
+  if (!backdrop) return;
+  const card = event.target.closest?.(".modal-card, .modal-drawer");
+  if (!card) event.preventDefault();
+}
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function safeExternalHref(value) {
+  try {
+    const href = String(value || "").trim();
+    if (!href) return "";
+    const url = new URL(href, window.location.href);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      message = body.error || body.message || message;
+    } catch {
+      const text = await res.text().catch(() => "");
+      if (text) message = text;
+    }
+    throw new Error(message);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+function showToast(message, undoFn = null) {
+  const container = $("#toast-container");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<span>${esc(message)}</span>`;
+  if (undoFn) {
+    const btn = document.createElement("button");
+    btn.className = "btn btn-sm btn-accent";
+    btn.textContent = "Undo";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await undoFn();
+        el.remove();
+      } catch (err) {
+        showToast(`Could not undo: ${err.message}`);
+        btn.disabled = false;
+      }
+    };
+    el.appendChild(btn);
+  }
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+function renderLoadError(message) {
+  const detail = state.page === "detail" || state.page === "explore-detail";
+  const title = detail ? "Could not load this title" : "Could not load your library";
+  const errorHtml = `<div class="${detail ? "detail-not-found" : "search-empty-state"}"><strong>${title}</strong><span>${esc(message)}</span><button class="btn btn-primary" id="btn-retry-load">Try again</button></div>`;
+  if (detail) {
+    $("#detail-page-body").innerHTML = errorHtml;
+  } else if (state.tab === "search") {
+    $("#online-search-results").innerHTML = errorHtml;
+  } else {
+    $("#library-container").className = "";
+    $("#library-container").innerHTML = `<div class="empty-state"><h3>${title}</h3><p>${esc(message)}</p><button class="btn btn-primary" id="btn-retry-load">Try again</button></div>`;
+  }
+  $("#btn-retry-load").onclick = async () => {
+    await loadAll();
+    if (state.page === "search" && state.tab === "search") {
+      if ($("#global-search-input").value.trim()) runOnlineSearch();
+      else loadTrending();
+    }
+  };
+}
+
+async function loadAll() {
+  try {
+    const data = await api("/api/bootstrap");
+    state.items = data.items;
+    state.stats = data.stats;
+    state.libraryLoaded = true;
+    renderCounts();
+    renderStats();
+    renderContinueWatching();
+    const routeId = getDetailRouteId();
+    const exploreItem = getExploreRoute();
+    if (exploreItem && state.page !== "explore-detail") {
+      openExploreTitlePage(exploreItem, { fromRoute: true });
+    } else if (state.page === "explore-detail" && state.previewItem) {
+      // Keep the Explore title page open while library counters refresh.
+    } else if (routeId) {
+      state.page = "detail";
+      state.detailId = routeId;
+      renderDetailPage(routeId);
+    } else if (state.page === "detail") {
+      renderDetailPage(state.detailId);
+    } else if (state.page === "person") {
+      // Keep the active person page rendered; counts/stats are already updated.
+    } else if (state.tab === "search") {
+      renderLocalSearch();
+    } else {
+      renderLibrary();
+    }
+  } catch (err) {
+    renderLoadError(err.message);
+    showToast(`Could not load your library: ${err.message}`);
+  }
+}
+
+function renderCounts() {}
+
+function updateTabIndicator() {}
+
+function verdictStatsMarkup() {
+  const counts = { skip_it: 0, timepass: 0, go_for_it: 0, perfection: 0 };
+  let rated = 0;
+  for (const item of state.items) {
+    if (item.verdict && counts[item.verdict] !== undefined) {
+      counts[item.verdict]++;
+      rated++;
+    }
+  }
+  const gap = 0.8;
+  let cursor = 0;
+  const segs = [];
+  for (const key of METER_TIERS) {
+    const share = rated ? (counts[key] / rated) * 100 : 0;
+    if (share > 0.2) {
+      const len = Math.max(0.5, share - gap);
+      segs.push(`<path class="meter-seg stats-seg seg-${key}" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100" stroke-dasharray="${len.toFixed(2)} ${(100 - len).toFixed(2)}" stroke-dashoffset="${(-(cursor + gap / 2)).toFixed(2)}"></path>`);
+    }
+    cursor += share;
+  }
+  const legend = METER_TIERS.map((key) => {
+    const pct = rated ? Math.round((counts[key] / rated) * 100) : 0;
+    return `<span class="meter-verdict tier-${key} stats-legend-item"><i class="meter-dot" aria-hidden="true"></i><span class="meter-verdict-label">${VERDICT_LABELS[key]}</span><b class="meter-verdict-pct">${pct}%</b></span>`;
+  }).join("");
+  const st = state.stats || {};
+  const facts = [
+    ["Titles", state.items.length],
+    ["Movies", st.movies_count ?? 0],
+    ["Shows", st.shows_count ?? 0],
+    ["Anime", (st.anime_shows_count || 0) + (st.anime_movies_count || 0)],
+    ["Episodes", st.total_episodes_watched ?? 0],
+    ["Hours", `${st.estimated_hours ?? 0}h`],
+  ].map(([label, value]) => `<div class="detail-info-item"><span class="detail-info-label">${esc(label)}</span><strong class="detail-info-value">${esc(String(value))}</strong></div>`).join("");
+  const topPct = rated ? Math.round((counts.perfection / rated) * 100) : 0;
+  return `<div class="meter-panel stats-panel">
+    <div class="meter-head"><h3 class="meter-title">MovieList Meter</h3></div>
+    <div class="meter-stage"><div class="meter-gauge" role="img" aria-label="Your verdict distribution across ${rated} rated titles">
+      <svg viewBox="0 0 260 150" aria-hidden="true"><path class="meter-track" d="M 30 128 A 100 100 0 0 1 230 128" pathLength="100"></path>${segs.join("")}</svg>
+      <div class="meter-readout"><strong>${rated ? `${topPct}%` : "0%"}</strong><span>${rated ? "Perfection" : "No verdicts yet"}</span></div>
+    </div></div>
+    <div class="meter-legend stats-legend">${legend}</div>
+    <div class="detail-info-grid stats-facts">${facts}</div>
+  </div>`;
+}
+
+function renderStats() {
+  const panel = $("#settings-stats");
+  if (!panel) return;
+  panel.innerHTML = verdictStatsMarkup();
+}
+
+function getWatchedEps(item) {
+  if (item.seasons_data && item.seasons_data.length > 0) {
+    return item.seasons_data.reduce((sum, s) => sum + s.watched_episodes, 0);
+  }
+  return item.current_episode || 0;
+}
+
+function getTotalEps(item) {
+  if (item.seasons_data && item.seasons_data.length > 0) {
+    return Math.max(1, item.seasons_data.reduce((sum, s) => sum + s.total_episodes, 0));
+  }
+  return Math.max(1, item.total_episodes || 1);
+}
+
+function renderContinueWatching() {
+  if (state.page === "library" && state.tab !== "search" && state.libraryLoaded && state.homeView) renderLibrary();
+}
+
+function updateLibraryIntro(tab) {
+  const copy = {
+    movie: "Movies",
+    show: "Shows",
+    anime_show: "Anime",
+    anime_movie: "Anime",
+    watchlist: "Watchlist",
+  };
+  document.title = `${copy[tab] || "Movies"} | MovieList`;
+}
+
+function getDetailRouteId() {
+  const match = window.location.pathname.match(/^\/title\/(\d+)\/?$/);
+  return match ? Number(match[1]) : null;
+}
+
+function getPersonRouteId() {
+  const match = window.location.pathname.match(/^\/person\/(\d+)\/?$/);
+  return match ? Number(match[1]) : null;
+}
+
+function getExploreRouteItemFromHistory() {
+  const match = window.location.pathname.match(/^\/explore\/(tmdb_movie|tmdb_tv|jikan)\/(\d+)\/?$/);
+  if (!match) return null;
+  const savedItem = history.state?.previewItem;
+  if (history.state?.movieListExploreTitle && savedItem?.external_source === match[1] && String(savedItem.external_id) === match[2]) {
+    return savedItem;
+  }
+  const query = new URLSearchParams(window.location.search);
+  const title = query.get("title") || "";
+  const category = query.get("category") || "";
+  const categoryMatches = match[1] === "tmdb_movie" ? category === "movie" : match[1] === "tmdb_tv" ? category === "show" : ["anime_show", "anime_movie"].includes(category);
+  if (!title || !categoryMatches) return null;
+  return {
+    external_source: match[1],
+    external_id: match[2],
+    title,
+    category,
+    year: Number(query.get("year")) || null,
+    poster_url: query.get("poster") || null,
+    overview: query.get("overview") || "",
+    genres: query.getAll("genre"),
+    total_episodes: Number(query.get("episodes")) || 1,
+    total_seasons: Number(query.get("seasons")) || 1,
+    already_in_library: null,
+  };
+}
+
+function closeDetailPage() {
+  if (state.page !== "detail") return;
+  const tab = state.detailReturnTab || state.tab;
+  if (history.state?.movieListDetail && getDetailRouteId()) {
+    state.tab = tab;
+    localStorage.setItem("ml_tab", tab);
+    history.back();
+    return;
+  }
+  if (getDetailRouteId()) history.replaceState({ movieListTab: tab }, "", "/");
+  switchTab(tab, { updateRoute: false });
+}
+
+function closePersonPage() {
+  if (state.page !== "person") return;
+  if (history.state?.movieListPerson && getPersonRouteId()) {
+    history.back();
+    return;
+  }
+  if (state.personReturnDetailId) {
+    openDetailPage(state.personReturnDetailId);
+    return;
+  }
+  history.replaceState({ movieListTab: state.tab }, "", "/");
+  switchTab(state.tab, { updateRoute: false });
+}
+
+function openDetailPage(id, { fromRoute = false } = {}) {
+  const itemId = Number(id);
+  state.searchRequestId++;
+  state.searchController?.abort();
+  state.searchController = null;
+  state.loadMoreController?.abort();
+  state.loadMoreController = null;
+  document.body.classList.add("detail-route");
+  if (!fromRoute && getDetailRouteId() !== itemId) {
+    state.detailReturnTab = state.tab;
+    history.pushState({ movieListDetail: true, detailId: itemId, returnTab: state.tab }, "", `/title/${itemId}`);
+  }
+  state.page = "detail";
+  state.detailId = itemId;
+  state.personId = null;
+  ["#search-view", "#library-view", "#person-page"].forEach((selector) => {
+    const el = $(selector);
+    if (el) el.classList.add("hidden");
+  });
+  $("#detail-page").classList.remove("hidden");
+  renderDetailPage(itemId);
+  window.scrollTo(0, 0);
+}
+
+function openPersonPage(personId, { fromRoute = false } = {}) {
+  const pid = Number(personId);
+  if (!pid) return;
+  document.body.classList.add("detail-route");
+  if (!fromRoute && getPersonRouteId() !== pid) {
+    state.personReturnDetailId = state.detailId;
+    history.pushState(
+      { movieListPerson: true, personId: pid, returnDetailId: state.detailId, returnTab: state.detailReturnTab || state.tab },
+      "",
+      `/person/${pid}`
+    );
+  }
+  state.page = "person";
+  state.personId = pid;
+  ["#search-view", "#library-view", "#detail-page"].forEach((selector) => {
+    const el = $(selector);
+    if (el) el.classList.add("hidden");
+  });
+  $("#person-page").classList.remove("hidden");
+  renderPersonPage(pid);
+  window.scrollTo(0, 0);
+}
+
+function syncPageFromLocation() {
+  const exploreItem = getExploreRouteItemFromHistory();
+  if (exploreItem) {
+    openExploreTitlePage(exploreItem, { fromRoute: true });
+    return;
+  }
+  const personId = getPersonRouteId();
+  if (personId) {
+    state.personReturnDetailId = history.state?.returnDetailId || null;
+    if (history.state?.returnTab) state.detailReturnTab = history.state.returnTab;
+    openPersonPage(personId, { fromRoute: true });
+    return;
+  }
+  const itemId = getDetailRouteId();
+  if (itemId) {
+    state.detailReturnTab = history.state?.returnTab || state.detailReturnTab || state.tab;
+    openDetailPage(itemId, { fromRoute: true });
+    return;
+  }
+  const tab = history.state?.movieListTab || state.tab;
+  switchTab(tab, { updateRoute: false });
+}
+
+function switchTab(tab, { updateRoute = true } = {}) {
+  if (updateRoute && (getDetailRouteId() || getPersonRouteId() || window.location.pathname.startsWith("/explore/"))) {
+    history.replaceState({ movieListTab: tab }, "", "/");
+  }
+  state.previewRequestId++;
+  state.previewItem = null;
+  state.previewVerdict = null;
+  state.page = tab === "search" ? "search" : "library";
+  state.detailId = null;
+  state.personId = null;
+  document.body.classList.remove("detail-route");
+  state.tab = tab;
+  localStorage.setItem("ml_tab", tab);
+
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  updateTabIndicator();
+
+  const isSearch = tab === "search";
+  if (isSearch) document.title = "Search & Add | MovieList";
+  $("#detail-page").classList.add("hidden");
+  $("#person-page").classList.add("hidden");
+  $("#search-view").classList.toggle("hidden", !isSearch);
+  $("#library-view").classList.toggle("hidden", isSearch);
+  if (!isSearch) {
+    state.searchRequestId++;
+    state.searchController?.abort();
+    state.searchController = null;
+    state.loadMoreController?.abort();
+    state.loadMoreController = null;
+  }
+
+  if (isSearch) {
+    renderContinueWatching();
+    renderLocalSearch();
+    updateSearchControls();
+    if ($("#global-search-input").value.trim()) {
+      runOnlineSearch();
+    } else {
+      loadTrending();
+    }
+    setTimeout(() => {
+      if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) $("#global-search-input").focus();
+    }, 40);
+  } else {
+    updateLibraryIntro(tab);
+    const tabPlaceholders = {
+      movie: "Search your movies...",
+      show: "Search your shows...",
+      anime_show: "Search your anime...",
+      anime_movie: "Search your anime films...",
+      watchlist: "Search your watchlist...",
+    };
+    const libSearch = $("#library-search-input");
+    const clearLibSearch = $("#btn-clear-library-search");
+    if (libSearch) {
+      libSearch.value = state.tabQueries[tab] || "";
+      libSearch.placeholder = tabPlaceholders[tab] || "Search this tab...";
+      if (clearLibSearch) clearLibSearch.hidden = !libSearch.value.trim();
+    }
+    state.genreFilter = "all";
+    state.verdictFilter = "all";
+    state.statusFilter = "not_watchlist";
+    state.rowFilter = null;
+    state.providerFilter = "all";
+    state.homeView = true;
+    if ($("#genre-filter")) $("#genre-filter").value = "all";
+    if ($("#verdict-filter")) $("#verdict-filter").value = "all";
+    const isShowTab = tab === "show" || tab === "anime_show";
+    $("#status-filter-group").classList.toggle("hidden", !isShowTab);
+    $("#status-filter-group").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p.dataset.status === "not_watchlist"));
+    $("#btn-pick-random").classList.toggle("hidden", tab !== "watchlist");
+    renderLibrary();
+  }
+}
+
+function tabCategoryList(tab) {
+  if (tab === "anime_show") return ["anime_show", "anime_movie"];
+  if (tab === "movie" || tab === "show") return [tab];
+  return [];
+}
+
+function getHomeBaseItems(tab) {
+  if (tab === "watchlist") return state.items.filter((i) => i.status === "plan_to_watch");
+  const cats = tabCategoryList(tab);
+  return state.items.filter((i) => cats.includes(i.category) && i.status !== "plan_to_watch");
+}
+
+function getTabPoolItems(tab) {
+  if (tab === "watchlist") return state.items.filter((i) => i.status === "plan_to_watch");
+  const cats = tabCategoryList(tab);
+  return state.items.filter((i) => cats.includes(i.category));
+}
+
+function getFilteredLibraryItems() {
+  const cats = tabCategoryList(state.tab);
+  let list = state.items.filter((item) => {
+    if (state.tab === "watchlist") {
+      if (item.status !== "plan_to_watch") return false;
+    } else {
+      if (!cats.includes(item.category)) return false;
+      if (item.status === "plan_to_watch" && state.rowFilter?.type !== "watchlist") return false;
+    }
+    if (state.rowFilter) {
+      if (state.rowFilter.type === "watching" && item.status !== "watching") return false;
+      if (state.rowFilter.type === "watchlist" && item.status !== "plan_to_watch") return false;
+      if (state.rowFilter.type === "genre" && !(item.genres || []).some((g) => g.toLowerCase() === state.rowFilter.value.toLowerCase())) return false;
+      if (state.rowFilter.type === "provider") {
+        const p = state.providerMap.get(item.id);
+        if (!p || !(p.providers || []).some((n) => n.toLowerCase() === state.rowFilter.value.toLowerCase())) return false;
+      }
+    }
+    if (state.statusFilter !== "not_watchlist" && item.status !== state.statusFilter) return false;
+    if (state.verdictFilter !== "all") {
+      if (state.verdictFilter === "unrated" && item.verdict) return false;
+      if (state.verdictFilter !== "unrated" && item.verdict !== state.verdictFilter) return false;
+    }
+    const tabQ = (state.tabQueries[state.tab] || "").trim().toLowerCase();
+    if (tabQ) {
+      const matchesTitle = item.title.toLowerCase().includes(tabQ);
+      const matchesGenre = item.genres.some((g) => g.toLowerCase().includes(tabQ));
+      if (!matchesTitle && !matchesGenre) return false;
+    }
+    if (state.genreFilter !== "all") {
+      if (!item.genres.some((g) => g.toLowerCase() === state.genreFilter.toLowerCase())) return false;
+    }
+    return true;
+  });
+
+  const verdictOrder = { perfection: 1, go_for_it: 2, timepass: 3, skip_it: 4 };
+  list.sort((a, b) => {
+    if (state.sort === "title") return a.title.localeCompare(b.title);
+    if (state.sort === "year") return (b.year || 0) - (a.year || 0);
+    if (state.sort === "verdict") {
+      const va = verdictOrder[a.verdict] || 9;
+      const vb = verdictOrder[b.verdict] || 9;
+      if (va !== vb) return va - vb;
+      return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+    }
+    return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+  });
+
+  return list;
+}
+
+function updateGenreOptions() {
+  const baseItems = state.items.filter((item) =>
+    state.tab === "watchlist"
+      ? item.status === "plan_to_watch"
+      : tabCategoryList(state.tab).includes(item.category) && item.status !== "plan_to_watch"
+  );
+  const genres = new Set();
+  for (const item of baseItems) {
+    for (const g of item.genres || []) genres.add(g);
+  }
+  const select = $("#genre-filter");
+  const current = state.genreFilter;
+  select.innerHTML = `<option value="all">All Genres</option>` +
+    [...genres].sort().map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
+  select.value = genres.has(current) ? current : "all";
+}
+
+function posterHtml(item, index = 0) {
+  const fallback = `
+    <div class="poster-fallback" data-open="${item.id}">
+      <span class="poster-fallback-cat">${esc(CATEGORY_LABELS[item.category] || item.category)}</span>
+      <span class="poster-fallback-title">${esc(item.title)}</span>
+      <span class="poster-fallback-year">${item.year || ""}</span>
+    </div>
+  `;
+  if (!item.poster_url) return fallback;
+  const loadAttr = index < 14 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+  return `<img class="card-poster" src="${esc(item.poster_url)}" alt="" data-open="${item.id}" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || item.category)}" data-poster-year="${item.year || ""}" ${loadAttr} decoding="async" />`;
+}
+
+function cardHtml(item, index = 0) {
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const watched = getWatchedEps(item);
+  const total = getTotalEps(item);
+  const pct = Math.min(100, Math.round((watched / total) * 100));
+
+  let cornerBadge = "";
+  if (item.verdict) {
+    cornerBadge = `<span class="card-corner-badge verdict-${item.verdict}"><i class="verdict-badge-dot" aria-hidden="true"></i>${VERDICT_LABELS[item.verdict]}</span>`;
+  } else if (isShow && item.status === "watching") {
+    cornerBadge = `<span class="card-corner-badge">S${item.current_season} &bull; ${item.current_episode}</span>`;
+  }
+
+  const metaParts = [];
+  if (item.year) metaParts.push(item.year);
+  if (isShow) metaParts.push(`S${item.current_season} E${item.current_episode}/${total}`);
+  else if (item.genres && item.genres.length) metaParts.push(item.genres[0]);
+
+  let actions = `<button class="scrim-btn scrim-btn-play" data-watch="${item.id}" title="Watch ${esc(item.title)}">▶ Play</button>`;
+  if (item.status === "plan_to_watch") {
+    actions += `<button class="scrim-btn scrim-btn-accent" data-mark-watched="${item.id}">Watched</button>`;
+  } else if (isShow) {
+    actions += `<button class="scrim-btn scrim-btn-accent" data-ep-plus="${item.id}">+1 Ep</button>`;
+    actions += `<button class="scrim-btn" data-ep-minus="${item.id}">-1</button>`;
+  }
+  return `
+    <article class="media-card" data-open="${item.id}" style="--card-delay:${Math.min(index, 12) * 35}ms">
+      <div class="media-card-art">
+        ${cornerBadge}
+        ${posterHtml(item, index)}
+        ${actions ? `<div class="media-card-scrim"><div class="media-card-actions">${actions}</div></div>` : ""}
+        ${isShow && item.status !== "plan_to_watch" ? `<div class="card-progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
+      </div>
+      <div class="media-card-details">
+        <div class="media-card-title">${esc(item.title)}</div>
+        <div class="media-card-meta">${esc(metaParts.join(" • ") || CATEGORY_LABELS[item.category])}</div>
+      </div>
+    </article>
+  `;
+}
+
+function listRowHtml(item) {
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const watched = getWatchedEps(item);
+  const total = getTotalEps(item);
+  return `
+    <div class="list-row" data-open="${item.id}">
+      ${
+        item.poster_url
+          ? `<img class="list-thumb" src="${esc(item.poster_url)}" alt="" loading="lazy" decoding="async" />`
+          : `<div class="list-thumb"></div>`
+      }
+      <div>
+        <div class="list-title">${esc(item.title)}</div>
+        <div class="list-sub">${esc(CATEGORY_LABELS[item.category])} ${item.year ? "• " + item.year : ""} ${isShow ? `• S${item.current_season} Ep ${item.current_episode} (${watched}/${total})` : ""}</div>
+      </div>
+      <div>
+        ${item.verdict ? `<span class="card-corner-badge verdict-${item.verdict}" style="position:static">${VERDICT_LABELS[item.verdict]}</span>` : ""}
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-sm btn-play" data-watch="${item.id}" title="Play ${esc(item.title)}">▶ Play</button>
+        ${item.status === "plan_to_watch" ? `<button class="btn btn-sm btn-primary" data-mark-watched="${item.id}">Watched</button>` : ""}
+        ${isShow && item.status !== "plan_to_watch" ? `<button class="btn btn-sm btn-accent" data-ep-plus="${item.id}">+1 Ep</button>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function sortByRecent(list) {
+  return [...list].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "") || b.id - a.id);
+}
+
+function buildHomeRows(tab) {
+  const pool = getHomeBaseItems(tab);
+  const rows = [];
+  const recent = [...pool].sort(
+    (a, b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id - a.id
+  );
+  if (recent.length) rows.push({ key: "recent", title: "Recently Added", items: recent });
+  for (const tier of [...METER_TIERS].reverse()) {
+    const items = sortByRecent(pool.filter((i) => i.verdict === tier));
+    if (items.length) rows.push({ key: `verdict:${tier}`, title: VERDICT_LABELS[tier], items });
+  }
+  const unrated = sortByRecent(pool.filter((i) => !i.verdict));
+  if (unrated.length) rows.push({ key: "verdict:unrated", title: "Unrated", items: unrated });
+  return rows;
+}
+
+function rowCardHtml(item, index = 0) {
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const watching = isShow && item.status === "watching";
+  const pct = Math.min(100, Math.round((getWatchedEps(item) / getTotalEps(item)) * 100));
+  const label = CATEGORY_LABELS[item.category] || "Title";
+  const meta = [label, item.year].filter(Boolean).join(" • ");
+  const poster = item.poster_url
+    ? `<img class="poster-card-img" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(label)}" data-poster-year="${esc(item.year || "")}" loading="${index < 15 ? "eager" : "lazy"}" decoding="async" />`
+    : `<div class="poster-card-fallback"><span class="poster-fallback-cat">${esc(label)}</span><span class="poster-fallback-title">${esc(item.title)}</span><span class="poster-fallback-year">${esc(item.year || "")}</span></div>`;
+  const quick = [
+    `<button type="button" class="poster-menu-item" data-watch="${item.id}">▶ Watch</button>`,
+  ];
+  if (isShow && item.status !== "plan_to_watch") quick.push(`<button type="button" class="poster-menu-item" data-ep-plus="${item.id}">+1 Episode</button>`);
+  if (item.status === "completed") quick.push(`<button type="button" class="poster-menu-item" data-mark-watched="${item.id}">↺ Unmark Watched</button>`);
+  else quick.push(`<button type="button" class="poster-menu-item" data-mark-watched="${item.id}">✓ Mark Watched</button>`);
+  return `
+    <article class="poster-card" data-open="${item.id}">
+      <div class="poster-card-art">
+        ${poster}
+        ${watching ? `<div class="poster-card-progress"><span style="width:${pct}%"></span></div>` : ""}
+      </div>
+      <button type="button" class="poster-more" data-card-menu="${item.id}" aria-label="Quick actions for ${esc(item.title)}" aria-haspopup="true">⋯</button>
+      <div class="poster-card-text">
+        <div class="poster-card-title">${esc(item.title)}</div>
+        <div class="poster-card-meta"><span>${esc(meta)}</span>${item.verdict ? `<i class="verdict-dot verdict-${item.verdict}" title="Your verdict: ${esc(VERDICT_LABELS[item.verdict])}"></i>` : ""}</div>
+      </div>
+      <div class="poster-menu hidden" role="menu">${quick.join("")}</div>
+    </article>`;
+}
+
+const providerFetchQueue = [];
+let providerFetchActive = 0;
+let homeRefreshTimer = null;
+
+function scheduleHomeRefresh() {
+  clearTimeout(homeRefreshTimer);
+  homeRefreshTimer = setTimeout(() => {
+    if (state.page === "library" && state.homeView && state.tab !== "search" && state.libraryLoaded) renderLibrary();
+  }, 140);
+}
+
+function pumpProviderQueue() {
+  while (providerFetchActive < 3 && providerFetchQueue.length) {
+    const item = providerFetchQueue.shift();
+    providerFetchActive++;
+    api(`/api/items/${item.id}/extras`)
+      .then((extras) => {
+        state.extrasCache.set(item.id, extras || {});
+        state.providerMap.set(item.id, {
+          providers: (extras?.providers || []).map((p) => p.name).filter(Boolean),
+          region: extras?.provider_region || null,
+        });
+      })
+      .catch(() => {
+        state.providerMap.set(item.id, { providers: [], region: null });
+      })
+      .finally(() => {
+        state.providerLoading.delete(item.id);
+        providerFetchActive--;
+        if (providerFetchQueue.length) pumpProviderQueue();
+        else scheduleHomeRefresh();
+      });
+  }
+}
+
+function ensureProviderData(items) {
+  for (const item of new Set(items)) {
+    if (!item || state.providerMap.has(item.id) || state.providerLoading.has(item.id)) continue;
+    const cached = state.extrasCache.get(item.id);
+    if (cached) {
+      state.providerMap.set(item.id, {
+        providers: (cached.providers || []).map((p) => p.name).filter(Boolean),
+        region: cached.provider_region || null,
+      });
+      continue;
+    }
+    state.providerLoading.add(item.id);
+    providerFetchQueue.push(item);
+  }
+  pumpProviderQueue();
+}
+
+function renderHome(container) {
+  const tab = state.tab;
+  const rows = buildHomeRows(tab);
+  container.className = "home-rows";
+  if (!rows.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <h3>Nothing here yet</h3>
+        <p>Search TMDB or Tenrai to add titles, or add one manually.</p>
+        <button class="btn btn-primary" data-go-explore>Search &amp; Add</button>
+      </div>
+    `;
+    return;
+  }
+  container.innerHTML = rows.map((row) => `
+    <section class="home-row" data-row="${esc(row.key)}">
+      <div class="home-row-head">
+        <h2 class="home-row-title">${esc(row.title)}</h2>
+        <button type="button" class="home-row-seeall" data-seeall="${esc(row.key)}">See all</button>
+      </div>
+      <div class="poster-row" role="list">${row.items.map((item, idx) => rowCardHtml(item, idx)).join("")}</div>
+    </section>
+  `).join("");
+}
+
+function resetLibraryFilters() {
+  state.rowFilter = null;
+  state.providerFilter = "all";
+  state.verdictFilter = "all";
+  state.genreFilter = "all";
+  state.statusFilter = "not_watchlist";
+  state.tabQueries[state.tab] = "";
+  if ($("#genre-filter")) $("#genre-filter").value = "all";
+  if ($("#verdict-filter")) $("#verdict-filter").value = "all";
+  if ($("#library-search-input")) $("#library-search-input").value = "";
+  if ($("#btn-clear-library-search")) $("#btn-clear-library-search").hidden = true;
+  const statusGroup = $("#status-filter-group");
+  if (statusGroup) statusGroup.querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p.dataset.status === "not_watchlist"));
+}
+
+function openSeeAll(key) {
+  state.homeView = false;
+  state.rowFilter = null;
+  state.verdictFilter = "all";
+  state.genreFilter = "all";
+  state.providerFilter = "all";
+  if (key.startsWith("verdict:")) state.verdictFilter = key.slice(8);
+  if ($("#genre-filter")) $("#genre-filter").value = state.genreFilter;
+  if ($("#verdict-filter")) $("#verdict-filter").value = state.verdictFilter;
+  renderLibrary();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderLibrary() {
+  const container = $("#library-container");
+  const controls = $("#controls-bar");
+  const backBtn = $("#btn-home-back");
+  const tabQ = (state.tabQueries[state.tab] || "").trim();
+  const defaultFilters = state.verdictFilter === "all" && state.genreFilter === "all" && state.providerFilter === "all" && state.statusFilter === "not_watchlist" && !state.rowFilter;
+  const rowsMode = state.homeView && !tabQ && state.view !== "list" && defaultFilters;
+  updateGenreOptions();
+  if (controls) controls.classList.toggle("hidden", rowsMode);
+  if (backBtn) backBtn.classList.toggle("hidden", rowsMode);
+  if (rowsMode) {
+    renderHome(container);
+    return;
+  }
+  const list = getFilteredLibraryItems();
+  if (list.length === 0) {
+    container.className = "";
+    container.innerHTML = `
+      <div class="empty-state">
+        <h3>Nothing here yet</h3>
+        <p>Search TMDB or Tenrai to add titles, or add one manually.</p>
+        <button class="btn btn-primary" data-go-explore>Search &amp; Add</button>
+      </div>
+    `;
+    return;
+  }
+  if (state.view === "list") {
+    container.className = "media-list";
+    container.innerHTML = list.map(listRowHtml).join("");
+  } else {
+    container.className = "poster-row";
+    container.innerHTML = list.map(rowCardHtml).join("");
+  }
+}
+
+function renderLocalSearch() {
+  const q = $("#global-search-input").value.trim().toLowerCase();
+  const block = $("#local-search-block");
+  block.classList.toggle("hidden", !q);
+  if (!q) return;
+
+  const matches = state.items
+    .filter(
+      (i) =>
+        (state.searchType === "all" || i.category === state.searchType) &&
+        (i.title.toLowerCase().includes(q) ||
+          i.genres.some((g) => g.toLowerCase().includes(q)))
+    )
+    .sort((a, b) => {
+      const rank = (item) => {
+        const title = item.title.toLowerCase();
+        if (title === q) return 0;
+        if (title.startsWith(q)) return 1;
+        if (title.includes(q)) return 2;
+        return 3;
+      };
+      return rank(a) - rank(b) || a.title.localeCompare(b.title);
+    });
+  $("#local-search-count").textContent = matches.length + (matches.length === 1 ? " match" : " matches");
+  $("#local-search-results").innerHTML = matches.length
+    ? matches.map(cardHtml).join("")
+    : '<div class="search-empty-state"><strong>No matches in your library</strong><span>Try another title or browse the online results below.</span></div>';
+}
+
+function updateSearchControls() {
+  const query = $("#global-search-input").value.trim();
+  $("#btn-clear-search").hidden = !query;
+  renderRecentSearches(query);
+}
+
+function getRecentSearches() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("ml_recent_searches") || "[]");
+    return Array.isArray(saved) ? saved.filter((value) => typeof value === "string" && value.trim()).slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+function renderRecentSearches(query = $("#global-search-input").value.trim()) {
+  const container = $("#recent-searches");
+  if (!container) return;
+  const recent = getRecentSearches();
+  container.classList.toggle("hidden", Boolean(query) || recent.length === 0);
+  if (query || !recent.length) return;
+  container.innerHTML = '<span class="recent-searches-label">Recent</span>' +
+    recent.map((term) => '<button type="button" class="recent-search-chip" data-recent-search="' + esc(term) + '">' + esc(term) + '</button>').join("") +
+    '<button type="button" class="recent-search-clear" data-clear-recent-searches>Clear</button>';
+}
+
+function rememberRecentSearch(query) {
+  const term = String(query || "").trim().replace(/\s+/g, " ");
+  if (term.length < 2) return;
+  const recent = getRecentSearches().filter((saved) => saved.toLocaleLowerCase() !== term.toLocaleLowerCase());
+  recent.unshift(term);
+  try { localStorage.setItem("ml_recent_searches", JSON.stringify(recent.slice(0, 5))); } catch { /* Optional convenience only. */ }
+  renderRecentSearches(term);
+}
+
+function onlineResultKey(item) {
+  return `${item.external_source || "online"}:${item.external_id || `${item.category || "title"}:${item.title}`}`;
+}
+
+function updateOnlinePagination() {
+  const button = $("#btn-load-more-online");
+  const status = $("#online-pagination-status");
+  if (button) button.classList.add("hidden");
+  status.textContent = state.onlineLoadingMore
+    ? "Finding more titles…"
+    : state.onlineMoreError
+      ? "Could not load the next titles. Scroll to try again."
+      : "";
+  if (!state.onlineLoadingMore && !state.onlineMoreError) {
+    requestAnimationFrame(() => state.checkOnlineSentinel?.());
+  }
+}
+
+function searchLoading(message) {
+  const container = $("#online-search-results");
+  state.onlineResults = [];
+  state.onlinePage = 0;
+  state.onlineHasMore = false;
+  state.onlineLoadingMore = false;
+  state.onlineMoreError = false;
+  $("#online-search-status").textContent = message;
+  container.setAttribute("aria-busy", "true");
+  container.innerHTML = Array.from({ length: 4 }, () =>
+    '<div class="online-card online-skeleton" aria-hidden="true"><div class="online-poster"></div><div class="online-skeleton-copy"><i></i><i></i><i></i></div></div>'
+  ).join("");
+  updateOnlinePagination();
+}
+
+function onlineResultHtml(r, idx) {
+  const dup = r.already_in_library;
+  const category = CATEGORY_LABELS[r.category] || "Title";
+  const meta = [category, r.year].filter(Boolean).join(" · ");
+  const genres = (r.genres || []).slice(0, 2);
+  const poster = r.poster_url
+    ? '<img class="online-poster" src="' + esc(r.poster_url) + '" alt="" data-poster-title="' + esc(r.title) + '" data-poster-category="' + esc(category) + '" data-poster-year="' + esc(r.year || "") + '" loading="lazy" decoding="async" />'
+    : '<div class="online-poster online-poster-empty" aria-hidden="true"></div>';
+  const posterButton = '<button type="button" class="online-poster-open" data-preview-online="' + idx + '" aria-label="View details for ' + esc(r.title) + '">' + poster + '</button>';
+  const overview = r.overview ? '<p class="online-overview">' + esc(r.overview) + "</p>" : "";
+  const genreTags = genres.length
+    ? '<div class="online-genres">' + genres.map((genre) => "<span>" + esc(genre) + "</span>").join("") + "</div>"
+    : "";
+  const adding = state.addingResults.has(onlineResultKey(r));
+  const actions = dup
+    ? '<div class="online-added"><button class="btn btn-sm btn-play" data-watch="' + dup.id + '" title="Play ' + esc(r.title) + '">▶ Play</button><span class="dup-badge">In ' + (dup.status === "plan_to_watch" ? "Watchlist" : CATEGORY_LABELS[dup.category] || "Library") + '</span><button class="btn btn-sm" data-open="' + dup.id + '">Open</button></div>'
+    : '<button class="btn btn-sm btn-play" data-watch-online="' + idx + '" title="Play ' + esc(r.title) + '">▶ Play</button>' +
+      '<button class="btn btn-sm btn-primary" data-add-online="' + idx + '" data-add-status="completed" ' + (adding ? "disabled" : "") + '>' + (adding ? "Adding…" : "+ Watched") + '</button>' +
+      '<button class="btn btn-sm" data-add-online="' + idx + '" data-add-status="plan_to_watch" ' + (adding ? "disabled" : "") + '>+ Watchlist</button>';
+  const episodeCount = r.total_episodes > 1 ? " · " + r.total_episodes + " eps" : "";
+  return '<article class="online-card">' + posterButton +
+    '<div class="online-body"><div class="online-copy"><h3 class="online-title"><button type="button" class="online-title-open" data-preview-online="' + idx + '">' + esc(r.title) + "</button></h3>" +
+    '<div class="online-meta">' + esc(meta + episodeCount) + "</div>" + overview + genreTags +
+    '</div><div class="online-actions">' + actions + "</div></div></article>";
+}
+
+function renderOnlineResults(emptyMessage = "No online results found. Try another title or category.") {
+  const container = $("#online-search-results");
+  container.removeAttribute("aria-busy");
+  if (state.onlineResults.length === 0) {
+    container.innerHTML = '<div class="search-empty-state"><strong>' + esc(emptyMessage) + "</strong></div>";
+    updateOnlinePagination();
+    return;
+  }
+  container.innerHTML = state.onlineResults.map(onlineResultHtml).join("");
+  updateOnlinePagination();
+}
+
+function appendOnlineResults(results, startIndex, emptyMessage) {
+  const container = $("#online-search-results");
+  container.removeAttribute("aria-busy");
+  if (startIndex === 0) {
+    renderOnlineResults(emptyMessage);
+    return;
+  }
+  if (results.length) {
+    container.insertAdjacentHTML("beforeend", results.map((item, offset) => onlineResultHtml(item, startIndex + offset)).join(""));
+  }
+  updateOnlinePagination();
+}
+
+function noResultsMessage(hasTmdbKey, type, isTrending = false) {
+  if (!hasTmdbKey && (type === "all" || type === "movie" || type === "show")) {
+    return isTrending
+      ? "Add a TMDB API key in Settings to see trending movies and shows. You can still search for anime."
+      : "No results found. Add a TMDB API key in Settings to search movies and shows.";
+  }
+  return isTrending
+    ? "Search for a title to discover matching movies, shows, and anime."
+    : "No results found. Try a different spelling or category.";
+}
+
+async function loadTrending() {
+  if (state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
+  state.searchController?.abort();
+  state.searchController = null;
+  state.loadMoreController?.abort();
+  state.loadMoreController = null;
+  state.onlineLoadingMore = false;
+  state.onlineMoreError = false;
+  const type = state.searchType || "all";
+  const requestId = ++state.searchRequestId;
+  $("#online-section-kicker").textContent = "DISCOVER";
+  $("#online-section-title").textContent = "Trending this week";
+
+  const cached = state.trendingCache[type];
+  if (cached) {
+    state.onlineResults = cached.results;
+    state.hasTmdbKey = cached.hasTmdbKey;
+    state.onlinePage = cached.page || 1;
+    state.onlineHasMore = Boolean(cached.hasMore);
+    $("#online-search-status").textContent = state.onlineResults.length + " popular titles";
+    $("#tmdb-key-hint").textContent = state.hasTmdbKey
+      ? "Search powered by TMDB and Tenrai."
+      : "Anime search uses Tenrai. Add a TMDB key in Settings for movies and shows.";
+    renderOnlineResults(noResultsMessage(state.hasTmdbKey, type, true));
+    return;
+  }
+
+  searchLoading("Loading popular titles...");
+  try {
+    const data = await api("/api/trending?type=" + encodeURIComponent(type) + "&page=1");
+    if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
+    state.onlineResults = data.results || [];
+    state.hasTmdbKey = data.has_tmdb_key;
+    state.onlinePage = data.page || 1;
+    state.onlineHasMore = Boolean(data.has_more);
+    state.trendingCache[type] = { results: state.onlineResults, hasTmdbKey: state.hasTmdbKey, page: state.onlinePage, hasMore: state.onlineHasMore };
+    $("#tmdb-key-hint").textContent = state.hasTmdbKey
+      ? "Search powered by TMDB and Tenrai."
+      : "Anime search uses Tenrai. Add a TMDB key in Settings for movies and shows.";
+    $("#online-search-status").textContent = state.onlineResults.length + " popular titles";
+    renderOnlineResults(noResultsMessage(state.hasTmdbKey, type, true));
+  } catch {
+    if (requestId !== state.searchRequestId) return;
+    $("#online-search-status").textContent = "Could not load popular titles";
+    renderOnlineResults("Popular titles are unavailable right now. Search for a title above to try again.");
+  }
+}
+
+async function runOnlineSearch() {
+  if (state.tab !== "search" || state.page !== "search") return;
+  const q = $("#global-search-input").value.trim();
+  if (!q) return loadTrending();
+
+  if (q.length < 2) {
+    state.searchRequestId++;
+    state.searchController?.abort();
+    state.loadMoreController?.abort();
+    state.loadMoreController = null;
+    state.onlineResults = [];
+    state.onlinePage = 0;
+    state.onlineHasMore = false;
+    state.onlineLoadingMore = false;
+    state.onlineMoreError = false;
+    $("#online-search-status").textContent = "Keep typing";
+    $("#online-search-results").removeAttribute("aria-busy");
+    $("#online-search-results").innerHTML = '<div class="search-empty-state"><strong>Type at least 2 characters</strong><span>Your library results update as you type. Online discovery starts with two characters.</span></div>';
+    updateOnlinePagination();
+    return;
+  }
+
+  rememberRecentSearch(q);
+
+  const type = state.searchType || "all";
+  const cacheKey = `${type}:${q.toLocaleLowerCase().replace(/\s+/g, " ")}`;
+  const requestId = ++state.searchRequestId;
+  state.searchController?.abort();
+  state.searchController = null;
+  state.loadMoreController?.abort();
+  state.loadMoreController = null;
+  state.onlinePage = 0;
+  state.onlineHasMore = false;
+  state.onlineLoadingMore = false;
+  state.onlineMoreError = false;
+  const cached = state.searchCache.get(cacheKey);
+  if (cached && Date.now() - cached.savedAt < cached.ttlMs) {
+    state.onlineResults = cached.results;
+    state.hasTmdbKey = cached.hasTmdbKey;
+    state.onlinePage = cached.page || 1;
+    state.onlineHasMore = Boolean(cached.hasMore);
+    $("#online-section-kicker").textContent = "MATCHING TITLES";
+    $("#online-section-title").textContent = "Online results";
+    $("#tmdb-key-hint").textContent = state.hasTmdbKey
+      ? "Search powered by TMDB and Tenrai. Shows include episode details when available."
+      : "Anime search uses Tenrai. Add a TMDB key in Settings to search movies and shows.";
+    $("#online-search-status").textContent = `${state.onlineResults.length} results`;
+    renderOnlineResults(noResultsMessage(state.hasTmdbKey, type));
+    return;
+  }
+
+  const controller = new AbortController();
+  state.searchController = controller;
+  renderLocalSearch();
+  $("#online-section-kicker").textContent = "MATCHING TITLES";
+  $("#online-section-title").textContent = "Online results";
+  searchLoading("Searching TMDB and Tenrai...");
+  try {
+    const data = await api("/api/search/online?q=" + encodeURIComponent(q) + "&type=" + encodeURIComponent(type) + "&page=1", { signal: controller.signal });
+    if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim() !== q) return;
+    state.onlineResults = data.results || [];
+    state.hasTmdbKey = data.has_tmdb_key;
+    state.onlinePage = data.page || 1;
+    state.onlineHasMore = Boolean(data.has_more);
+    state.searchCache.set(cacheKey, {
+      results: state.onlineResults,
+      hasTmdbKey: state.hasTmdbKey,
+      page: state.onlinePage,
+      hasMore: state.onlineHasMore,
+      savedAt: Date.now(),
+      ttlMs: state.onlineResults.length ? SEARCH_CACHE_TTL_MS : EMPTY_SEARCH_CACHE_TTL_MS,
+    });
+    if (state.searchCache.size > 40) state.searchCache.delete(state.searchCache.keys().next().value);
+    $("#tmdb-key-hint").textContent = data.has_tmdb_key
+      ? "Search powered by TMDB and Tenrai. Shows include episode details when available."
+      : "Anime search uses Tenrai. Add a TMDB key in Settings to search movies and shows.";
+    $("#online-search-status").textContent = state.onlineResults.length + (state.onlineResults.length === 1 ? " result" : " results");
+    renderOnlineResults(noResultsMessage(state.hasTmdbKey, type));
+  } catch (err) {
+    if (controller.signal.aborted || requestId !== state.searchRequestId) return;
+    $("#online-search-status").textContent = "Search failed: " + err.message;
+    renderOnlineResults("Search is unavailable right now. Please try again.");
+  }
+}
+
+async function loadMoreOnlineResults() {
+  if (!state.onlineHasMore || state.onlineLoadingMore || state.onlineResults.length === 0 || state.tab !== "search" || state.page !== "search") return;
+  const query = $("#global-search-input").value.trim();
+  const page = state.onlinePage + 1;
+  const requestId = state.searchRequestId;
+  const type = state.searchType || "all";
+  const controller = new AbortController();
+  state.loadMoreController = controller;
+  state.onlineLoadingMore = true;
+  state.onlineMoreError = false;
+  updateOnlinePagination();
+
+  try {
+    const url = query
+      ? "/api/search/online?q=" + encodeURIComponent(query) + "&type=" + encodeURIComponent(type) + "&page=" + page
+      : "/api/trending?type=" + encodeURIComponent(type) + "&page=" + page;
+    const data = await api(url, { signal: controller.signal });
+    if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim() !== query) return;
+
+    const existing = new Set(state.onlineResults.map(onlineResultKey));
+    const additions = (data.results || []).filter((item) => !existing.has(onlineResultKey(item)));
+    const startIndex = state.onlineResults.length;
+    state.onlineResults.push(...additions);
+    state.onlinePage = data.page || page;
+    // Stop auto-loading if the next page added nothing new.
+    state.onlineHasMore = Boolean(data.has_more) && additions.length > 0;
+    state.hasTmdbKey = data.has_tmdb_key;
+    state.onlineMoreError = false;
+    appendOnlineResults(additions, startIndex, noResultsMessage(state.hasTmdbKey, type, !query));
+    $("#online-search-status").textContent = query
+      ? `${state.onlineResults.length} results`
+      : `${state.onlineResults.length} popular titles`;
+
+    if (query) {
+      const cacheKey = `${type}:${query.toLocaleLowerCase().replace(/\s+/g, " ")}`;
+      const cached = state.searchCache.get(cacheKey);
+      state.searchCache.set(cacheKey, {
+        ...(cached || {}),
+        results: state.onlineResults,
+        hasTmdbKey: state.hasTmdbKey,
+        page: state.onlinePage,
+        hasMore: state.onlineHasMore,
+        savedAt: Date.now(),
+        ttlMs: state.onlineResults.length ? SEARCH_CACHE_TTL_MS : EMPTY_SEARCH_CACHE_TTL_MS,
+      });
+    } else {
+      state.trendingCache[type] = {
+        results: state.onlineResults,
+        hasTmdbKey: state.hasTmdbKey,
+        page: state.onlinePage,
+        hasMore: state.onlineHasMore,
+      };
+    }
+  } catch (error) {
+    if (controller.signal.aborted || requestId !== state.searchRequestId) return;
+    state.onlineMoreError = true;
+  } finally {
+    if (state.loadMoreController === controller) state.loadMoreController = null;
+    state.onlineLoadingMore = false;
+    updateOnlinePagination();
+    if (!state.onlineMoreError && !controller.signal.aborted) {
+      requestAnimationFrame(() => state.checkOnlineSentinel?.());
+    }
+  }
+}
+
+function setupOnlineInfiniteScroll() {
+  const sentinel = $("#online-scroll-sentinel");
+  if (!sentinel) return;
+  const checkSentinel = (allowRetry = false) => {
+    const view = $("#search-view");
+    if (!view || view.classList.contains("hidden")) return;
+    if (sentinel.getBoundingClientRect().top > window.innerHeight + 700) return;
+    if (state.onlineMoreError) {
+      if (!allowRetry) return;
+      state.onlineMoreError = false;
+    }
+    if (!state.onlineHasMore || state.onlineLoadingMore || state.onlineResults.length === 0) return;
+    loadMoreOnlineResults();
+  };
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) checkSentinel();
+    }, { rootMargin: "700px 0px" });
+    observer.observe(sentinel);
+    state.onlineSentinelObserver = observer;
+  }
+  window.addEventListener("scroll", () => checkSentinel(true), { passive: true });
+  window.addEventListener("resize", () => checkSentinel(true), { passive: true });
+  state.checkOnlineSentinel = checkSentinel;
+}
+
+function setupHorizontalWheelScroll() {
+  document.addEventListener("wheel", (event) => {
+    const strip = event.target.closest?.(".cast-strip, .continue-strip, .tab-bar, .search-type-pills");
+    if (!strip || strip.scrollWidth <= strip.clientWidth || event.shiftKey) return;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      strip.scrollLeft += event.deltaY;
+      event.preventDefault();
+    }
+  }, { passive: false });
+}
+
+async function addOnlineResult(idx, status) {
+  const r = state.onlineResults[idx];
+  if (!r) return;
+  const resultKey = onlineResultKey(r);
+  if (state.addingResults.has(resultKey)) return;
+  state.addingResults.add(resultKey);
+  renderOnlineResults();
+  try {
+    const created = await api("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: r.title,
+        category: r.category,
+        status,
+        poster_url: r.poster_url,
+        year: r.year,
+        genres: r.genres,
+        overview: r.overview,
+        total_seasons: r.total_seasons,
+        total_episodes: r.total_episodes,
+        runtime_minutes: r.runtime_minutes,
+        external_source: r.external_source,
+        external_id: r.external_id,
+      }),
+    });
+    r.already_in_library = { id: created.id, category: created.category, status: created.status };
+    renderOnlineResults();
+    await loadAll();
+    showToast(`Added "${created.title}" to ${status === "plan_to_watch" ? "Watchlist" : CATEGORY_LABELS[created.category]}`);
+  } catch (err) {
+    showToast(`Error: ${err.message}`);
+  } finally {
+    state.addingResults.delete(resultKey);
+    renderOnlineResults();
+  }
+}
+
+async function stepEpisode(id, delta) {
+  const prev = state.items.find((i) => i.id === id);
+  try {
+    const updated = await api(`/api/items/${id}/episode`, {
+      method: "POST",
+      body: JSON.stringify({ delta }),
+    });
+    await loadAll();
+    if (updated.status === "completed" && prev?.status !== "completed") {
+      showToast(`Completed "${updated.title}"!`, async () => {
+        await api(`/api/items/${id}/episode`, { method: "POST", body: JSON.stringify({ delta: -delta }) });
+        await loadAll();
+      });
+    } else {
+      showToast(`${updated.title}: S${updated.current_season} Ep ${updated.current_episode}`);
+    }
+  } catch (err) {
+    showToast(`Failed: ${err.message}`);
+  }
+}
+
+async function markWatched(id) {
+  const prev = state.items.find((i) => i.id === id);
+  const nextStatus = prev?.status === "completed" ? "none" : "completed";
+  try {
+    const updated = await api(`/api/items/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    await loadAll();
+    const message = nextStatus === "completed"
+      ? `Marked "${updated.title}" as watched`
+      : `Cleared watched mark for "${updated.title}"`;
+    showToast(message, async () => {
+      if (prev) {
+        await api(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify({ status: prev.status }) });
+        await loadAll();
+      }
+    });
+  } catch (err) {
+    showToast(`Failed: ${err.message}`);
+  }
+}
+
+function renderDetailPage(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) {
+    if (!state.libraryLoaded) {
+      document.title = "Loading title | MovieList";
+      $("#detail-page-body").innerHTML = '<div class="detail-not-found"><p>Loading your title…</p></div>';
+      return;
+    }
+    document.title = `Title not found | MovieList`;
+    $("#detail-page-body").innerHTML = `
+      <div class="detail-page-toolbar">
+        <button type="button" class="detail-back" id="btn-detail-back">← Back to your library</button>
+      </div>
+      <div class="detail-not-found"><h1>Title not found</h1><p>It may have been removed from your library.</p></div>
+    `;
+    $("#btn-detail-back").onclick = closeDetailPage;
+    return;
+  }
+
+  document.title = `${item.title} | MovieList`;
+
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const seasonsHtml = isShow && item.seasons_data.length > 0
+    ? `
+      <section class="detail-seasons-wrap">
+        <h2 class="detail-section-title">Seasons &amp; Episodes</h2>
+        <div class="seasons-box">
+          ${item.seasons_data
+            .map((s, sIdx) => {
+              const isCurrent = s.season === (item.current_season || 1);
+              return `
+              <details class="season-row season-collapse"${isCurrent ? " open" : ""}>
+                <summary>
+                  <span class="season-name">${esc(s.name)}</span>
+                  <span class="season-episode-count"><strong>${s.watched_episodes} / ${s.total_episodes}</strong> episodes</span>
+                </summary>
+                <div class="season-collapse-body">
+                  <div class="season-progress" role="progressbar" aria-label="${esc(s.name)} watched episodes" aria-valuemin="0" aria-valuemax="${s.total_episodes}" aria-valuenow="${s.watched_episodes}" style="--season-progress:${s.total_episodes ? (s.watched_episodes / s.total_episodes) * 100 : 0}%"><span></span></div>
+                  <div class="season-actions">
+                    <button type="button" class="btn btn-sm" data-season-step="${sIdx}" data-delta="-1">-1</button>
+                    <button type="button" class="btn btn-sm btn-accent" data-season-step="${sIdx}" data-delta="1">+1</button>
+                    <button type="button" class="btn btn-sm" data-season-complete="${sIdx}">Done</button>
+                  </div>
+                </div>
+              </details>
+            `;
+            })
+            .join("")}
+        </div>
+      </section>
+    `
+    : "";
+
+  $("#detail-page-body").innerHTML = `
+    <div class="detail-page-toolbar">
+      <button type="button" class="detail-back" id="btn-detail-back">← Back to ${state.detailReturnTab === "watchlist" ? "Watchlist" : state.detailReturnTab === "search" ? "Explore" : "your library"}</button>
+    </div>
+    <div class="detail-hero" id="detail-hero">
+      <div class="detail-hero-media">
+        <div class="detail-hero-scrim" aria-hidden="true"></div>
+        <button type="button" class="detail-hero-play" id="btn-hero-play" aria-label="Play trailer for ${esc(item.title)}" title="Play trailer">▶</button>
+        <div class="detail-hero-top-actions">
+          <button type="button" class="detail-hero-chip" id="btn-hero-share" title="Copy link to this title">Share</button>
+        </div>
+      </div>
+    </div>
+    <div class="detail-cols">
+      <div class="detail-main-col">
+        <div class="detail-head">
+          ${item.poster_url ? `<img class="detail-poster" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
+          <div class="detail-hero-info">
+            <div class="detail-meta" id="detail-meta-line">
+              <span>${esc(CATEGORY_LABELS[item.category])}</span>
+              ${item.year ? `<span>•</span><span>${item.year}</span>` : ""}
+              ${isShow ? `<span>•</span><span>${getWatchedEps(item)} / ${getTotalEps(item)} eps</span>` : ""}
+            </div>
+            <h1 class="detail-title">${esc(item.title)}</h1>
+            <div class="detail-info-grid hidden" id="detail-info-grid"></div>
+          </div>
+        </div>
+        <div class="detail-main">
+          <section class="detail-overview-section">
+            <h2 class="detail-section-title">Overview</h2>
+            <p class="detail-overview">${esc(item.overview || "No synopsis saved.")}</p>
+            ${item.genres.length ? `<div class="detail-genre-chips">${item.genres.map((g) => `<span class="genre-chip">${esc(g)}</span>`).join("")}</div>` : ""}
+          </section>
+          ${seasonsHtml}
+          <section class="detail-extras-section hidden" id="detail-cast-section" aria-label="Cast"></section>
+          <section class="detail-extras-section hidden" id="detail-crew-section" aria-label="Crew"></section>
+          <section class="detail-meter-section">
+            ${meterPanelMarkup({ panelId: "detail-rating-panel", verdict: item.verdict })}
+          </section>
+          <section class="detail-extras-section hidden" id="detail-recs-section" aria-label="Similar titles"></section>
+          <section class="detail-notes-section">
+            <label for="detail-notes" class="detail-section-title">Notes</label>
+            <textarea id="detail-notes" rows="4" placeholder="Add a quick note or favorite scene...">${esc(item.notes || "")}</textarea>
+            <span class="detail-notes-status" id="detail-notes-status" aria-live="polite"></span>
+          </section>
+        </div>
+      </div>
+      <aside class="detail-side" aria-label="Actions and where to watch">
+        <button type="button" class="detail-side-watch" id="btn-watch-now">${item.playback_time > 10 ? `▶ Resume (${formatDuration(item.playback_time)})` : "▶ Watch"}</button>
+        <div class="detail-status-pills" role="group" aria-label="Watch status">
+          <input type="hidden" id="detail-status" value="${item.status}" />
+          <button type="button" class="status-pill primary${item.status === "completed" ? " active" : ""}" data-status-toggle>${item.status === "completed" ? "✓ Watched · Click to unmark" : "✓ Mark as Watched"}</button>
+          <div class="detail-secondary-actions">
+            <button type="button" class="status-pill${item.status === "plan_to_watch" ? " active" : ""}" data-status-val="plan_to_watch">+ Watchlist</button>
+            <button type="button" class="status-pill${item.status === "watching" ? " active" : ""}" data-status-val="watching">◉ Watching</button>
+          </div>
+        </div>
+        <div class="detail-providers-card hidden">
+          <div class="detail-providers-row hidden" id="detail-providers"></div>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  const watchNowBtn = $("#btn-watch-now");
+  if (watchNowBtn) watchNowBtn.onclick = () => openWatchModal(item.id);
+  const heroPlayBtn = $("#btn-hero-play");
+  if (heroPlayBtn) heroPlayBtn.onclick = () => openWatchModal(item.id);
+  const shareBtn = $("#btn-hero-share");
+  if (shareBtn) {
+    shareBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        showToast("Link copied to clipboard");
+      } catch {
+        showToast("Could not copy the link");
+      }
+    };
+  }
+  loadDetailExtras(item);
+
+  let selectedVerdict = item.verdict;
+  let workingSeasons = JSON.parse(JSON.stringify(item.seasons_data || []));
+  let saveTimer = null;
+  let notesSaveTimer = null;
+  const saveStateEl = $("#detail-save-state");
+
+  const setSaveIndicator = (text, stateClass = "") => {
+    const notesStatus = $("#detail-notes-status");
+    if (saveStateEl) {
+      saveStateEl.textContent = text;
+      saveStateEl.className = `detail-save-state ${stateClass}`.trim();
+    }
+    if (notesStatus) {
+      notesStatus.textContent = text === "Saved" ? "Saved ✓" : text;
+      notesStatus.className = `detail-notes-status ${stateClass}`.trim();
+    }
+  };
+
+  const autoSaveDetail = async () => {
+    clearTimeout(saveTimer);
+    setSaveIndicator("Saving…", "is-saving");
+    const statusVal = $("#detail-status").value;
+    let currentSeason = item.current_season;
+    let currentEpisode = item.current_episode;
+    if (workingSeasons.length > 0) {
+      const active = workingSeasons.find((s) => s.watched_episodes < s.total_episodes) || workingSeasons[workingSeasons.length - 1];
+      currentSeason = active.season;
+      currentEpisode = active.watched_episodes;
+    }
+
+    try {
+      const updated = await api(`/api/items/${item.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: statusVal,
+          verdict: selectedVerdict,
+          notes: $("#detail-notes").value.trim() || null,
+          seasons_data: workingSeasons,
+          current_season: currentSeason,
+          current_episode: currentEpisode,
+        }),
+      });
+      const idx = state.items.findIndex((i) => i.id === item.id);
+      if (idx !== -1) state.items[idx] = updated;
+      workingSeasons = JSON.parse(JSON.stringify(updated.seasons_data || []));
+      refreshSeasonRows();
+      state.detailReturnTab = statusVal === "plan_to_watch" ? "watchlist" : item.category;
+      state.tab = state.detailReturnTab;
+      localStorage.setItem("ml_tab", state.tab);
+      history.replaceState({ ...(history.state || {}), returnTab: state.detailReturnTab }, "", location.href);
+      renderCounts();
+      renderContinueWatching();
+      api("/api/stats").then((stats) => {
+        state.stats = stats;
+        renderStats();
+      }).catch(() => {});
+      setSaveIndicator("Saved", "is-saved");
+      saveTimer = setTimeout(() => setSaveIndicator(""), 1600);
+    } catch (err) {
+      setSaveIndicator("Save failed", "is-error");
+      showToast(`Could not save changes: ${err.message}`);
+    }
+  };
+
+  $("#btn-detail-back").onclick = closeDetailPage;
+  bindMeterPanel($("#detail-rating-panel"), {
+    getVerdict: () => selectedVerdict,
+    onSelect: (verdict) => {
+      selectedVerdict = selectedVerdict === verdict ? null : verdict;
+      autoSaveDetail();
+    },
+  });
+
+  const statusInput = $("#detail-status");
+  const statusToggle = $("#detail-page-body").querySelector("[data-status-toggle]");
+  const statusButtons = [...$("#detail-page-body").querySelectorAll("[data-status-val]")];
+  const syncStatusButtons = (status) => {
+    statusInput.value = status;
+    const done = status === "completed";
+    statusToggle.classList.toggle("active", done);
+    statusToggle.textContent = done ? "✓ Watched · Click to unmark" : "✓ Mark as Watched";
+    statusButtons.forEach((b) => b.classList.toggle("active", b.dataset.statusVal === status));
+  };
+  statusToggle.addEventListener("click", () => {
+    const next = statusInput.value === "completed" ? "none" : "completed";
+    syncStatusButtons(next);
+    autoSaveDetail();
+  });
+  statusButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (statusInput.value === btn.dataset.statusVal) return;
+      syncStatusButtons(btn.dataset.statusVal);
+      autoSaveDetail();
+    });
+  });
+
+  const refreshSeasonRows = () => {
+    $("#detail-page-body").querySelectorAll(".season-row").forEach((row, idx) => {
+      const s = workingSeasons[idx];
+      if (s) {
+        row.querySelector("strong").textContent = `${s.watched_episodes} / ${s.total_episodes}`;
+        const progress = row.querySelector(".season-progress");
+        const percent = s.total_episodes ? (s.watched_episodes / s.total_episodes) * 100 : 0;
+        progress.style.setProperty("--season-progress", `${percent}%`);
+        progress.setAttribute("aria-valuenow", String(s.watched_episodes));
+      }
+    });
+  };
+
+  $("#detail-page-body").querySelectorAll("[data-season-step]").forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.seasonStep);
+      const delta = Number(btn.dataset.delta);
+      const s = workingSeasons[idx];
+      if (!s) return;
+      s.watched_episodes = Math.max(0, Math.min(s.total_episodes, s.watched_episodes + delta));
+      refreshSeasonRows();
+      autoSaveDetail();
+    };
+  });
+
+  $("#detail-page-body").querySelectorAll("[data-season-complete]").forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.seasonComplete);
+      const s = workingSeasons[idx];
+      if (!s) return;
+      s.watched_episodes = s.total_episodes;
+      refreshSeasonRows();
+      autoSaveDetail();
+    };
+  });
+
+  const notesEl = $("#detail-notes");
+  let lastSavedNotes = notesEl.value.trim();
+  notesEl.addEventListener("input", () => {
+    clearTimeout(notesSaveTimer);
+    notesSaveTimer = setTimeout(() => {
+      if (notesEl.value.trim() !== lastSavedNotes) {
+        lastSavedNotes = notesEl.value.trim();
+        autoSaveDetail();
+      }
+    }, 550);
+  });
+  notesEl.addEventListener("blur", () => {
+    clearTimeout(notesSaveTimer);
+    if (notesEl.value.trim() !== lastSavedNotes) {
+      lastSavedNotes = notesEl.value.trim();
+      autoSaveDetail();
+    }
+  });
+}
+
+const CINELITE_ORIGIN = "https://embed.cinelite.st";
+const CINELITE_ACCENT = "a020f0";
+const VIDEASY_ORIGIN = "https://player.videasy.org";
+const VIDEASY_ACCENT = "a020f0";
+const WATCH_SOURCES = { cinelite: "CineLite", videasy: "Videasy" };
+
+const watchState = {
+  itemId: null,
+  externalItem: null,
+  season: 1,
+  episode: 1,
+  isShow: false,
+  isAnime: false,
+  embedId: null,
+  seasons: [],
+  lastSavedTime: 0,
+  lastSyncedAt: 0,
+  trackerBusy: false,
+  trackerPending: false,
+  loadTimer: null,
+  fallbackTimer: null,
+  frameLoaded: false,
+  source: "cinelite",
+};
+
+const trailerState = {
+  title: "",
+  key: "",
+  loadTimer: null,
+};
+
+function setPlayerLoading(overlayId, loading, text = "") {
+  const overlay = $(overlayId);
+  if (!overlay) return;
+  overlay.classList.toggle("is-hidden", !loading);
+  if (text && overlayId === "#watch-loading-overlay") {
+    const label = $("#watch-loading-text");
+    if (label) label.textContent = text;
+  }
+}
+
+function formatRuntime(minutes) {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  if (!total) return "";
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h && m) return `${h}h ${m}m`;
+  if (h) return `${h}h`;
+  return `${m}m`;
+}
+
+function detailInfoMarkup({ source, director, genres, country, language, rating }) {
+  const columns = [];
+  if (director && director.length) columns.push([source === "jikan" ? "Studio" : "Directed By", director.join(", ")]);
+  if (genres && genres.length) columns.push(["Genres", genres.slice(0, 4).join(", ")]);
+  if (country) columns.push(["Country", country]);
+  if (language) columns.push(["Language", language]);
+  if (!columns.length && rating) columns.push(["Rating", `★ ${rating}`]);
+  return columns
+    .map(([label, value]) => `<div class="detail-info-item"><span class="detail-info-label">${esc(label)}</span><strong class="detail-info-value">${esc(value)}</strong></div>`)
+    .join("");
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  return `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+function getWatchSeasonsList(item) {
+  if (item.seasons_data && item.seasons_data.length > 0) {
+    return item.seasons_data;
+  }
+  return [{ season: 1, name: "Season 1", total_episodes: Math.max(1, item.total_episodes || 1), watched_episodes: item.current_episode || 0 }];
+}
+
+function getWatchPath(item, embedId, season, episode) {
+  const isAnime = item.category === "anime_show" || item.category === "anime_movie";
+  const isShow = item.category === "show" || item.category === "anime_show";
+  if (isAnime) {
+    return isShow ? `/anime/${encodeURIComponent(embedId)}/${episode}` : `/anime/${encodeURIComponent(embedId)}`;
+  }
+  if (isShow) {
+    return `/tv/${encodeURIComponent(embedId)}/${season}/${episode}`;
+  }
+  return `/movie/${encodeURIComponent(embedId)}`;
+}
+
+function buildCineliteUrl(item, embedId, season, episode, quality, resumeTime = 0) {
+  const params = new URLSearchParams();
+  params.set("color", CINELITE_ACCENT);
+  if (quality) params.set("quality", quality);
+  if (resumeTime > 5) params.set("t", String(Math.floor(resumeTime)));
+  return `${CINELITE_ORIGIN}${getWatchPath(item, embedId, season, episode)}?${params.toString()}`;
+}
+
+function buildVideasyUrl(item, embedId, season, episode, resumeTime = 0) {
+  const params = new URLSearchParams();
+  params.set("color", VIDEASY_ACCENT);
+  if (resumeTime > 5) params.set("progress", String(Math.floor(resumeTime)));
+  return `${VIDEASY_ORIGIN}${getWatchPath(item, embedId, season, episode)}?${params.toString()}`;
+}
+
+function buildWatchUrl(item, embedId, season, episode, quality, resumeTime = 0) {
+  return watchState.source === "videasy"
+    ? buildVideasyUrl(item, embedId, season, episode, resumeTime)
+    : buildCineliteUrl(item, embedId, season, episode, quality, resumeTime);
+}
+
+function populateWatchEpisodeSelects() {
+  const controls = $("#watch-episode-controls");
+  if (!watchState.isShow) {
+    controls.classList.add("hidden");
+    return;
+  }
+  controls.classList.remove("hidden");
+  const seasonSel = $("#watch-season-select");
+  const epSel = $("#watch-episode-select");
+
+  if (watchState.isAnime) {
+    seasonSel.classList.add("hidden");
+    const totalEps = Math.max(
+      1,
+      watchState.seasons.reduce((sum, s) => sum + (s.total_episodes || 0), 0) || watchState.episode
+    );
+    epSel.innerHTML = Array.from({ length: totalEps }, (_, i) => {
+      const ep = i + 1;
+      return `<option value="${ep}"${ep === watchState.episode ? " selected" : ""}>Ep ${ep}</option>`;
+    }).join("");
+  } else {
+    seasonSel.classList.remove("hidden");
+    seasonSel.innerHTML = watchState.seasons
+      .map((s) => `<option value="${s.season}"${s.season === watchState.season ? " selected" : ""}>S${s.season}</option>`)
+      .join("");
+    const activeSeason = watchState.seasons.find((s) => s.season === watchState.season) || watchState.seasons[0];
+    const totalEps = Math.max(1, activeSeason ? activeSeason.total_episodes : 1);
+    epSel.innerHTML = Array.from({ length: totalEps }, (_, i) => {
+      const ep = i + 1;
+      return `<option value="${ep}"${ep === watchState.episode ? " selected" : ""}>Ep ${ep}</option>`;
+    }).join("");
+  }
+  updateWatchEpisodeNav();
+}
+
+function updateWatchEpisodeNav() {
+  const prev = $("#btn-watch-prev-ep");
+  const next = $("#btn-watch-next-ep");
+  if (!prev || !next) return;
+  if (!watchState.isShow) {
+    prev.disabled = true;
+    next.disabled = true;
+    return;
+  }
+  let atStart;
+  let atEnd;
+  if (watchState.isAnime) {
+    const total = Math.max(1, watchState.seasons.reduce((sum, s) => sum + (Number(s.total_episodes) || 0), 0));
+    atStart = watchState.episode <= 1;
+    atEnd = watchState.episode >= total;
+  } else {
+    const idx = watchState.seasons.findIndex((s) => s.season === watchState.season);
+    const season = watchState.seasons[idx] || { total_episodes: 1 };
+    atStart = idx <= 0 && watchState.episode <= 1;
+    atEnd = idx >= watchState.seasons.length - 1 && watchState.episode >= (Number(season.total_episodes) || 1);
+  }
+  prev.disabled = Boolean(atStart);
+  next.disabled = Boolean(atEnd);
+}
+
+function loadWatchFrame(resumeTime = 0) {
+  const item = getWatchItem();
+  if (!item || !watchState.embedId) return;
+  const quality = $("#watch-quality-select").value || "1080p";
+  const epSuffix = watchState.isShow
+    ? watchState.isAnime
+      ? ` — Ep ${watchState.episode}`
+      : ` — S${watchState.season} E${watchState.episode}`
+    : "";
+  $("#watch-modal-title").textContent = `${item.title}${epSuffix}`;
+  const sourceName = WATCH_SOURCES[watchState.source] || WATCH_SOURCES.cinelite;
+  const sourceLabel = $("#watch-player-source");
+  if (sourceLabel) {
+    const streamName = watchState.isAnime ? "ANIME STREAM" : "";
+    sourceLabel.textContent = watchState.externalItem
+      ? `EXPLORE • ${streamName || `${sourceName.toUpperCase()} STREAM`}`
+      : streamName && watchState.source === "cinelite"
+        ? streamName
+        : `${sourceName.toUpperCase()} STREAM`;
+  }
+  setPlayerLoading("#watch-loading-overlay", true, `Loading ${item.title}${epSuffix}…`);
+  clearTimeout(watchState.loadTimer);
+  watchState.loadTimer = setTimeout(() => setPlayerLoading("#watch-loading-overlay", false), 9000);
+  watchState.frameLoaded = false;
+  const fallbackBtn = $("#btn-watch-fallback");
+  if (fallbackBtn) fallbackBtn.classList.add("hidden");
+  clearTimeout(watchState.fallbackTimer);
+  if (watchState.source === "cinelite") {
+    watchState.fallbackTimer = setTimeout(() => {
+      const modal = $("#watch-modal");
+      const btn = $("#btn-watch-fallback");
+      if (watchState.frameLoaded || !modal || modal.classList.contains("hidden") || !btn) return;
+      btn.classList.remove("hidden");
+    }, 9000);
+  }
+  $("#watch-frame").title = `${sourceName} Player`;
+  $("#watch-frame").src = buildWatchUrl(item, watchState.embedId, watchState.season, watchState.episode, quality, resumeTime);
+  $("#watch-sync-status").textContent = watchState.externalItem
+    ? "Playing from Explore • Save to Watchlist to track progress"
+    : resumeTime > 5
+      ? `${sourceName} Player • Resuming from ${formatDuration(resumeTime)}`
+      : `${sourceName} Player • ${watchState.source === "videasy" ? "Progress syncs when saved to your library" : "Progress syncs automatically"}`;
+  updateWatchEpisodeNav();
+}
+
+function setWatchSource(source, { reload = true } = {}) {
+  const next = WATCH_SOURCES[source] ? source : "cinelite";
+  watchState.source = next;
+  localStorage.setItem("cinelite_source", next);
+  const select = $("#watch-source-select");
+  if (select) select.value = next;
+  if (!reload || !watchState.embedId) return;
+  const resumeTime = watchState.externalItem ? 0 : watchState.lastSavedTime;
+  loadWatchFrame(resumeTime);
+}
+
+function tryFallbackSource() {
+  if (watchState.source === "videasy") return;
+  setWatchSource("videasy");
+  showToast("Trying Videasy stream…");
+}
+
+function reloadWatchFrame() {
+  if (!watchState.embedId) return;
+  const resumeTime = watchState.externalItem ? 0 : watchState.lastSavedTime;
+  loadWatchFrame(resumeTime);
+  showToast("Reloading stream…");
+}
+
+function getWatchItem() {
+  if (watchState.itemId) {
+    return state.items.find((i) => i.id === watchState.itemId) || null;
+  }
+  return watchState.externalItem || null;
+}
+
+function renderWatchEpisodePanel() {
+  const list = $("#watch-season-list");
+  const summary = $("#watch-tracker-summary");
+  const item = getWatchItem();
+  if (!list) return;
+  if (!item || !watchState.isShow) {
+    list.innerHTML = "";
+    if (summary) summary.textContent = "";
+    return;
+  }
+  const seasons = watchState.seasons.length ? watchState.seasons : getWatchSeasonsList(item);
+  const watched = seasons.reduce((sum, s) => sum + (Number(s.watched_episodes) || 0), 0);
+  const total = seasons.reduce((sum, s) => sum + (Number(s.total_episodes) || 0), 0);
+  if (summary) summary.textContent = `${watched} / ${total} episodes watched`;
+  list.innerHTML = seasons.map((s, idx) => {
+    const seasonTotal = Math.max(0, Number(s.total_episodes) || 0);
+    const seasonWatched = Math.max(0, Number(s.watched_episodes) || 0);
+    const percent = seasonTotal ? Math.min(100, (seasonWatched / seasonTotal) * 100) : 0;
+    const label = s.name || (watchState.isAnime ? "Episodes" : `Season ${s.season}`);
+    const isCurrent = !watchState.isAnime && s.season === watchState.season;
+    return `<div class="season-row${isCurrent ? " is-current" : ""}" data-watch-season-row="${idx}">
+      <div class="season-card-head">
+        <span class="season-name">${esc(label)}</span>
+        <span class="season-episode-count"><strong>${seasonWatched} / ${seasonTotal}</strong> episodes</span>
+      </div>
+      <div class="season-progress" role="progressbar" aria-label="${esc(label)} watched episodes" aria-valuemin="0" aria-valuemax="${seasonTotal}" aria-valuenow="${seasonWatched}" style="--season-progress:${percent}%"><span></span></div>
+      <div class="season-actions">
+        <button type="button" class="btn btn-sm" data-watch-season-step="${idx}" data-delta="-1" aria-label="Remove one watched episode from ${esc(label)}">-1</button>
+        <button type="button" class="btn btn-sm btn-accent" data-watch-season-step="${idx}" data-delta="1" aria-label="Add one watched episode to ${esc(label)}">+1</button>
+        <button type="button" class="btn btn-sm" data-watch-season-complete="${idx}">Done</button>
+      </div>
+    </div>`;
+  }).join("");
+  list.querySelectorAll("[data-watch-season-step]").forEach((btn) => {
+    btn.addEventListener("click", () => stepWatchSeasonWatched(Number(btn.dataset.watchSeasonStep), Number(btn.dataset.delta)));
+  });
+  list.querySelectorAll("[data-watch-season-complete]").forEach((btn) => {
+    btn.addEventListener("click", () => completeWatchSeason(Number(btn.dataset.watchSeasonComplete)));
+  });
+  list.querySelectorAll("[data-watch-season-row]").forEach((row) => {
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      const season = seasons[Number(row.dataset.watchSeasonRow)];
+      if (!season || watchState.isAnime) return;
+      const total = Math.max(1, Number(season.total_episodes) || 1);
+      const watched = Math.max(0, Number(season.watched_episodes) || 0);
+      watchState.season = season.season;
+      watchState.episode = watched < total ? watched + 1 : 1;
+      populateWatchEpisodeSelects();
+      loadWatchFrame(0);
+      renderWatchEpisodePanel();
+    });
+  });
+}
+
+async function persistWatchTracker(message = "") {
+  const item = getWatchItem();
+  if (!item) return;
+  if (watchState.trackerBusy) {
+    watchState.trackerPending = true;
+    return;
+  }
+  watchState.trackerBusy = true;
+  const seasons = watchState.seasons.map((s) => ({ ...s }));
+  const active = seasons.find((s) => Number(s.watched_episodes) < Number(s.total_episodes)) || seasons[seasons.length - 1];
+  const payload = {
+    seasons_data: seasons,
+    current_season: active ? active.season : item.current_season,
+    current_episode: active ? Number(active.watched_episodes) : item.current_episode,
+  };
+  try {
+    const updated = await api(`/api/items/${item.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+    const idx = state.items.findIndex((i) => i.id === updated.id);
+    if (idx !== -1) state.items[idx] = updated;
+    if (!watchState.trackerPending) {
+      watchState.seasons = getWatchSeasonsList(updated);
+      renderWatchEpisodePanel();
+    }
+    renderContinueWatching();
+    renderCounts();
+    api("/api/stats").then((stats) => { state.stats = stats; renderStats(); }).catch(() => {});
+    if (state.page === "detail" && state.detailId === updated.id) renderDetailPage(updated.id);
+    if (message) showToast(message);
+  } catch (err) {
+    if (!watchState.trackerPending) {
+      const fresh = getWatchItem();
+      if (fresh) watchState.seasons = getWatchSeasonsList(fresh);
+      renderWatchEpisodePanel();
+    }
+    showToast(`Could not save episode progress: ${err.message}`);
+  } finally {
+    watchState.trackerBusy = false;
+    if (watchState.trackerPending) {
+      watchState.trackerPending = false;
+      persistWatchTracker(message);
+    }
+  }
+}
+
+function stepWatchSeasonWatched(index, delta) {
+  const item = getWatchItem();
+  if (!item) return;
+  const season = watchState.seasons[index];
+  if (!season) return;
+  const total = Math.max(0, Number(season.total_episodes) || 0);
+  const current = Math.max(0, Number(season.watched_episodes) || 0);
+  const next = Math.max(0, Math.min(total, current + delta));
+  if (next === current) return;
+  season.watched_episodes = next;
+  renderWatchEpisodePanel();
+  persistWatchTracker(`${season.name || "Season"} • ${next} / ${total} watched`);
+}
+
+function completeWatchSeason(index) {
+  const item = getWatchItem();
+  if (!item) return;
+  const season = watchState.seasons[index];
+  if (!season) return;
+  const total = Math.max(0, Number(season.total_episodes) || 0);
+  if (Number(season.watched_episodes) === total) return;
+  season.watched_episodes = total;
+  renderWatchEpisodePanel();
+  persistWatchTracker(`${season.name || "Season"} marked complete`);
+}
+
+function toggleWatchEpisodePanel(force) {
+  const panel = $("#watch-episode-panel");
+  const btn = $("#btn-watch-episodes");
+  if (!panel || !btn) return;
+  const open = typeof force === "boolean" ? force : panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !open);
+  btn.setAttribute("aria-expanded", String(open));
+  btn.classList.toggle("is-active", open);
+  if (open) renderWatchEpisodePanel();
+}
+
+async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = null) {
+  const item = state.items.find((i) => i.id === itemId);
+  if (!item) return;
+
+  let extras = state.extrasCache.get(item.id);
+  if (!extras) {
+    try {
+      extras = await api(`/api/items/${item.id}/extras`);
+      state.extrasCache.set(item.id, extras);
+    } catch {
+      extras = {};
+    }
+  }
+
+  const isAnime = item.category === "anime_show" || item.category === "anime_movie";
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const embedId = isAnime
+    ? (extras && extras.anilist_id) || null
+    : (extras && extras.external_id) || item.external_id || null;
+
+  if (!embedId) {
+    showToast(
+      isAnime
+        ? "Could not resolve an AniList ID for this anime."
+        : "No TMDB ID found for this title. Add it via Explore or set your TMDB key in Settings."
+    );
+    return;
+  }
+
+  const seasons = getWatchSeasonsList(item);
+  const initialSeason = overrideSeason || item.current_season || (seasons[0] ? seasons[0].season : 1);
+  const initialEpisode = overrideEpisode || Math.max(1, item.current_episode || 1);
+  const isSameEpisode = initialSeason === (item.current_season || 1) && initialEpisode === Math.max(1, item.current_episode || 1);
+  const resumeTime = isSameEpisode && item.playback_time > 5 ? item.playback_time : 0;
+
+  watchState.itemId = item.id;
+  watchState.externalItem = null;
+  watchState.season = initialSeason;
+  watchState.episode = initialEpisode;
+  watchState.isShow = isShow;
+  watchState.isAnime = isAnime;
+  watchState.embedId = embedId;
+  watchState.seasons = seasons.map((s) => ({ ...s }));
+  watchState.lastSavedTime = resumeTime;
+  watchState.lastSyncedAt = 0;
+  watchState.trackerBusy = false;
+  watchState.trackerPending = false;
+
+  const savedQuality = localStorage.getItem("cinelite_quality") || "1080p";
+  $("#watch-quality-select").value = savedQuality;
+  watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
+  $("#watch-source-select").value = watchState.source;
+  $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
+  const saveWatchlistBtn = $("#btn-watch-save-watchlist");
+  if (saveWatchlistBtn) saveWatchlistBtn.classList.add("hidden");
+  toggleWatchEpisodePanel(false);
+  renderWatchEpisodePanel();
+  populateWatchEpisodeSelects();
+
+  $("#watch-modal-card").classList.remove("is-theater");
+  $("#btn-watch-theater").setAttribute("aria-pressed", "false");
+  $("#watch-modal").classList.remove("hidden");
+  lockPageScroll();
+  loadWatchFrame(resumeTime);
+}
+
+async function openWatchForExternal(entry, providedExtras = null) {
+  if (!entry) return;
+  if (entry.already_in_library && entry.already_in_library.id) {
+    return openWatchModal(Number(entry.already_in_library.id));
+  }
+
+  const isAnime = entry.category === "anime_show" || entry.category === "anime_movie";
+  const isShow = entry.category === "show" || entry.category === "anime_show";
+  let embedId = !isAnime && entry.external_id ? String(entry.external_id) : null;
+  let extras = providedExtras || null;
+
+  if (isAnime && (!extras || !extras.anilist_id)) {
+    showToast(`Finding stream for ${entry.title}…`);
+    try {
+      const params = new URLSearchParams({
+        source: entry.external_source || "",
+        id: entry.external_id || "",
+        title: entry.title || "",
+        category: entry.category || "",
+      });
+      extras = await api(`/api/explore/extras?${params.toString()}`);
+    } catch {
+      extras = null;
+    }
+  }
+
+  if (isAnime) {
+    embedId = extras && extras.anilist_id ? String(extras.anilist_id) : null;
+  }
+
+  if (!embedId) {
+    showToast(
+      isAnime
+        ? "Could not resolve an AniList stream ID for this anime."
+        : "No TMDB stream ID available for this title."
+    );
+    return;
+  }
+
+  const totalSeasons = Math.max(1, Number(entry.total_seasons) || 1);
+  const totalEpisodes = Math.max(1, Number(entry.total_episodes) || 1);
+  const seasons = isShow
+    ? isAnime
+      ? [{ season: 1, name: "Episodes", total_episodes: totalEpisodes, watched_episodes: 0 }]
+      : Array.from({ length: totalSeasons }, (_, i) => ({
+          season: i + 1,
+          name: `Season ${i + 1}`,
+          total_episodes: totalSeasons === 1 ? totalEpisodes : Math.max(1, Math.ceil(totalEpisodes / totalSeasons)),
+          watched_episodes: 0,
+        }))
+    : [];
+
+  watchState.itemId = null;
+  watchState.externalItem = entry;
+  watchState.season = 1;
+  watchState.episode = 1;
+  watchState.isShow = isShow;
+  watchState.isAnime = isAnime;
+  watchState.embedId = embedId;
+  watchState.seasons = seasons;
+  watchState.lastSavedTime = 0;
+  watchState.lastSyncedAt = 0;
+  watchState.trackerBusy = false;
+  watchState.trackerPending = false;
+
+  const savedQuality = localStorage.getItem("cinelite_quality") || "1080p";
+  $("#watch-quality-select").value = savedQuality;
+  watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
+  $("#watch-source-select").value = watchState.source;
+  $("#btn-watch-episodes").classList.add("hidden");
+  const saveWatchlistBtn = $("#btn-watch-save-watchlist");
+  if (saveWatchlistBtn) {
+    saveWatchlistBtn.classList.remove("hidden");
+    saveWatchlistBtn.disabled = false;
+    saveWatchlistBtn.textContent = "+ Watchlist";
+  }
+  toggleWatchEpisodePanel(false);
+  populateWatchEpisodeSelects();
+
+  $("#watch-modal-card").classList.remove("is-theater");
+  $("#btn-watch-theater").setAttribute("aria-pressed", "false");
+  $("#watch-modal").classList.remove("hidden");
+  lockPageScroll();
+  loadWatchFrame(0);
+}
+
+function closeWatchModal() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  clearTimeout(watchState.loadTimer);
+  clearTimeout(watchState.fallbackTimer);
+  watchState.frameLoaded = false;
+  const fallbackBtn = $("#btn-watch-fallback");
+  if (fallbackBtn) fallbackBtn.classList.add("hidden");
+  setPlayerLoading("#watch-loading-overlay", false);
+  $("#watch-modal").classList.add("hidden");
+  unlockPageScroll();
+  $("#watch-frame").src = "";
+  $("#watch-modal-card").classList.remove("is-theater");
+  $("#btn-watch-theater").setAttribute("aria-pressed", "false");
+  const saveWatchlistBtn = $("#btn-watch-save-watchlist");
+  if (saveWatchlistBtn) saveWatchlistBtn.classList.add("hidden");
+  toggleWatchEpisodePanel(false);
+  watchState.itemId = null;
+  watchState.externalItem = null;
+  watchState.trackerBusy = false;
+  watchState.trackerPending = false;
+}
+
+function toggleWatchTheater() {
+  const card = $("#watch-modal-card");
+  const active = card.classList.toggle("is-theater");
+  $("#btn-watch-theater").setAttribute("aria-pressed", String(active));
+}
+
+async function toggleWatchFullscreen() {
+  const stage = $("#watch-stage");
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await stage.requestFullscreen();
+  } catch {
+    showToast("Full screen is unavailable in this browser.");
+  }
+}
+
+function stepWatchEpisode(delta) {
+  if (!watchState.isShow || !watchState.itemId) return;
+  if (watchState.isAnime) {
+    const totalEps = Math.max(1, watchState.seasons.reduce((sum, s) => sum + (s.total_episodes || 0), 0));
+    const nextEp = Math.max(1, Math.min(totalEps, watchState.episode + delta));
+    if (nextEp === watchState.episode) return;
+    watchState.episode = nextEp;
+  } else {
+    const idx = Math.max(0, watchState.seasons.findIndex((s) => s.season === watchState.season));
+    const curSeason = watchState.seasons[idx] || { season: 1, total_episodes: 1 };
+    let nextEp = watchState.episode + delta;
+    if (nextEp > (curSeason.total_episodes || 1)) {
+      if (idx + 1 < watchState.seasons.length) {
+        watchState.season = watchState.seasons[idx + 1].season;
+        watchState.episode = 1;
+      } else {
+        return;
+      }
+    } else if (nextEp < 1) {
+      if (idx > 0) {
+        const prevSeason = watchState.seasons[idx - 1];
+        watchState.season = prevSeason.season;
+        watchState.episode = Math.max(1, prevSeason.total_episodes || 1);
+      } else {
+        return;
+      }
+    } else {
+      watchState.episode = nextEp;
+    }
+  }
+  populateWatchEpisodeSelects();
+  loadWatchFrame(0);
+  renderWatchEpisodePanel();
+}
+
+async function syncPlaybackToServer(payload, force = false) {
+  if (!watchState.itemId) return;
+  const now = Date.now();
+  const currentTime = Number(payload.currentTime || 0);
+  const completed = Boolean(payload.completed);
+  if (!force && !completed && now - watchState.lastSyncedAt < 8000 && Math.abs(currentTime - watchState.lastSavedTime) < 10) {
+    return;
+  }
+  watchState.lastSyncedAt = now;
+  watchState.lastSavedTime = currentTime;
+
+  try {
+    const updated = await api(`/api/items/${watchState.itemId}/progress`, {
+      method: "POST",
+      body: JSON.stringify({
+        current_time: currentTime,
+        duration: Number(payload.duration || 0),
+        progress: Number(payload.progress || 0),
+        completed,
+        season: payload.season ?? watchState.season,
+        episode: payload.episode ?? watchState.episode,
+      }),
+    });
+    const idx = state.items.findIndex((i) => i.id === updated.id);
+    const prevItem = idx !== -1 ? state.items[idx] : null;
+    const prevStatus = prevItem ? prevItem.status : null;
+    if (idx !== -1) state.items[idx] = updated;
+    const seasonsChanged = Boolean(prevItem) && JSON.stringify(prevItem.seasons_data || []) !== JSON.stringify(updated.seasons_data || []);
+    if (watchState.itemId === updated.id && !watchState.trackerBusy && !watchState.trackerPending) {
+      watchState.seasons = getWatchSeasonsList(updated).map((s) => ({ ...s }));
+      if (watchState.isShow && !$("#watch-episode-panel").classList.contains("hidden")) renderWatchEpisodePanel();
+    }
+    if (seasonsChanged && state.page === "detail" && state.detailId === updated.id) {
+      renderDetailPage(updated.id);
+    }
+    renderContinueWatching();
+    renderCounts();
+    if (prevStatus !== updated.status || completed) {
+      api("/api/stats").then((stats) => {
+        state.stats = stats;
+        renderStats();
+      }).catch(() => {});
+    }
+    if (state.page === "detail" && state.detailId === updated.id) {
+      const watchBtn = $("#btn-watch-now");
+      if (watchBtn) {
+        watchBtn.textContent = updated.playback_time > 10
+          ? `▶ Resume (${formatDuration(updated.playback_time)})`
+          : "▶ Watch";
+      }
+      const metaLine = $("#detail-meta-line");
+      if (metaLine && (updated.category === "show" || updated.category === "anime_show")) {
+        // Keep status pills in sync without tearing down the whole page
+        $$("#detail-page-body .status-pill").forEach((b) => {
+          b.classList.toggle("active", b.dataset.statusVal === updated.status);
+        });
+      }
+    }
+  } catch {
+    // Non-fatal background sync error
+  }
+}
+
+function extractYouTubeKey(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  if (/^[A-Za-z0-9_-]{6,20}$/.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.hostname.includes("youtu.be")) return parsed.pathname.replace(/^\/+/, "").split("/")[0];
+    if (parsed.searchParams.get("v")) return parsed.searchParams.get("v");
+    const embedMatch = parsed.pathname.match(/\/(?:embed|shorts)\/([^/?#]+)/);
+    if (embedMatch) return embedMatch[1];
+  } catch {
+    // Fall back to raw value
+  }
+  return raw;
+}
+
+function openTrailerModal(title, youtubeKey) {
+  const cleanKey = extractYouTubeKey(youtubeKey);
+  if (!cleanKey) return;
+  trailerState.title = title;
+  trailerState.key = cleanKey;
+  $("#trailer-modal-title").textContent = `${title} — Trailer`;
+  const originParam = window.location.origin && window.location.origin !== "null"
+    ? `&origin=${encodeURIComponent(window.location.origin)}`
+    : "";
+  setPlayerLoading("#trailer-loading-overlay", true);
+  clearTimeout(trailerState.loadTimer);
+  trailerState.loadTimer = setTimeout(() => setPlayerLoading("#trailer-loading-overlay", false), 7000);
+  $("#trailer-frame").src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(cleanKey)}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${originParam}`;
+  const extLink = $("#trailer-external-link");
+  if (extLink) {
+    extLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(cleanKey)}`;
+    extLink.classList.remove("hidden");
+  }
+  $("#trailer-modal-card").classList.remove("is-theater");
+  $("#btn-trailer-theater").setAttribute("aria-pressed", "false");
+  $("#trailer-modal").classList.remove("hidden");
+  lockPageScroll();
+}
+
+function reloadTrailerFrame() {
+  if (!trailerState.key) return;
+  openTrailerModal(trailerState.title, trailerState.key);
+  showToast("Reloading trailer…");
+}
+
+function closeTrailerModal() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  clearTimeout(trailerState.loadTimer);
+  setPlayerLoading("#trailer-loading-overlay", false);
+  $("#trailer-modal").classList.add("hidden");
+  unlockPageScroll();
+  $("#trailer-frame").src = "";
+  const extLink = $("#trailer-external-link");
+  if (extLink) {
+    extLink.href = "#";
+    extLink.classList.add("hidden");
+  }
+  $("#trailer-modal-card").classList.remove("is-theater");
+  $("#btn-trailer-theater").setAttribute("aria-pressed", "false");
+}
+
+function toggleTrailerTheater() {
+  const card = $("#trailer-modal-card");
+  const active = card.classList.toggle("is-theater");
+  $("#btn-trailer-theater").setAttribute("aria-pressed", String(active));
+}
+
+async function toggleTrailerFullscreen() {
+  const stage = $("#trailer-stage");
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await stage.requestFullscreen();
+  } catch {
+    showToast("Full screen is unavailable in this browser.");
+  }
+}
+
+async function addExternalTitle(entry, status, btn, verdict = null) {
+  if (!entry) return;
+  const orig = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Adding…";
+  }
+  try {
+    const created = await api("/api/items", {
+      method: "POST",
+      body: JSON.stringify({
+        title: entry.title,
+        category: entry.category,
+        status,
+        verdict,
+        year: entry.year,
+        poster_url: entry.poster_url,
+        overview: entry.overview,
+        genres: entry.genres || [],
+        external_source: entry.external_source,
+        external_id: entry.external_id,
+        total_episodes: entry.total_episodes || 1,
+        total_seasons: entry.total_seasons || 1,
+      }),
+    });
+    const savedMatch = { id: created.id, category: created.category, status: created.status };
+    entry.already_in_library = savedMatch;
+    for (const cachedPerson of state.personCache.values()) {
+      for (const credit of cachedPerson.credits || []) {
+        if (onlineResultKey(credit) === onlineResultKey(entry)) credit.already_in_library = savedMatch;
+      }
+    }
+    await loadAll();
+    if (btn) {
+      const wrap = btn.closest(".online-actions");
+      if (wrap) {
+        wrap.innerHTML = `<div class="online-added"><span class="dup-badge">In ${status === "plan_to_watch" ? "Watchlist" : CATEGORY_LABELS[created.category] || "Library"}</span></div>`;
+      }
+      const opener = btn.closest(".poster-card")?.querySelector(".poster-card-art");
+      if (opener) {
+        for (const attr of ["data-preview-rec", "data-preview-credit", "data-preview-online"]) {
+          opener.removeAttribute(attr);
+        }
+        opener.setAttribute("data-open", String(created.id));
+      }
+    }
+    showToast(`Added "${entry.title}"`);
+    return true;
+  } catch (err) {
+    showToast(`Could not add: ${err.message}`);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+    return false;
+  }
+}
+
+function castStripMarkup(title, people, { hint = "", emptyText = "" } = {}) {
+  const items = (people || []).slice(0, 18);
+  return `<div class="cast-block">
+    <div class="section-header cast-header">
+      <h3 class="detail-section-title">${esc(title)}</h3>
+      <div class="strip-nav" role="group" aria-label="Scroll ${esc(title.toLowerCase())}">
+        ${hint ? `<span class="section-hint">${esc(hint)}</span>` : ""}
+        <button type="button" class="strip-nav-btn" data-strip-dir="-1" aria-label="Scroll ${esc(title.toLowerCase())} left">‹</button>
+        <button type="button" class="strip-nav-btn" data-strip-dir="1" aria-label="Scroll ${esc(title.toLowerCase())} right">›</button>
+      </div>
+    </div>
+    ${items.length ? `<div class="cast-strip" data-strip>${items.map((person) => {
+      const role = person.role || person.character || "";
+      const clickable = Boolean(person.clickable && person.id);
+      return `<button type="button" class="cast-card${clickable ? " is-clickable" : ""}"${clickable ? ` data-person-id="${esc(person.id)}"` : " disabled"}>
+        ${person.profile_url
+          ? `<img class="cast-avatar" src="${esc(person.profile_url)}" alt="${esc(person.name)}" loading="lazy" decoding="async" />`
+          : `<span class="cast-avatar cast-avatar-empty" aria-hidden="true">${esc((person.name || "?").slice(0, 1))}</span>`}
+        <span class="cast-name">${esc(person.name)}</span>
+        ${role ? `<span class="cast-role">${esc(role)}</span>` : ""}
+      </button>`;
+    }).join("")}</div>` : `<p class="explore-preview-muted">${esc(emptyText || "No details are available for this title.")}</p>`}
+  </div>`;
+}
+
+function wireStripNav(root) {
+  if (!root) return;
+  root.querySelectorAll(".cast-block").forEach((block) => {
+    const strip = block.querySelector(".cast-strip");
+    const buttons = [...block.querySelectorAll("[data-strip-dir]")];
+    if (!strip || !buttons.length) return;
+    const update = () => {
+      const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      buttons.forEach((btn) => {
+        const dir = Number(btn.dataset.stripDir);
+        btn.disabled = max <= 0 || (dir < 0 ? strip.scrollLeft <= 4 : strip.scrollLeft >= max - 4);
+      });
+    };
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        strip.scrollBy({ left: Number(btn.dataset.stripDir) * Math.max(240, Math.round(strip.clientWidth * 0.8)), behavior: "smooth" });
+      });
+    });
+    strip.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    requestAnimationFrame(update);
+  });
+}
+
+function renderExplorePreview() {
+  const item = state.previewItem;
+  if (!item) return;
+  const extras = item.extras || {};
+  const extrasLoading = Boolean(item.extrasLoading);
+  const verdict = state.previewVerdict;
+  const category = CATEGORY_LABELS[item.category] || "Title";
+  const regionNames = { IN: "India", US: "United States", GB: "United Kingdom" };
+  const region = regionNames[extras.provider_region] || extras.provider_region || "";
+  const providers = extras.providers || [];
+  const poster = item.poster_url
+    ? `<img class="detail-poster" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />`
+    : `<div class="detail-poster"></div>`;
+  const backdrop = extras.backdrop_url
+    ? `<img class="detail-hero-backdrop" src="${esc(extras.backdrop_url)}" alt="" aria-hidden="true" loading="lazy" />`
+    : "";
+  const runtimeText = formatRuntime(extras.runtime);
+  const meta = [
+    `<span>${esc(category)}</span>`,
+    item.year ? `<span>•</span><span>${esc(item.year)}</span>` : "",
+    runtimeText ? `<span>•</span><span>${esc(runtimeText)}</span>` : "",
+  ].join("");
+  const infoHtml = detailInfoMarkup({
+    source: extras.source || item.external_source,
+    director: extras.director,
+    genres: item.genres,
+    country: extras.country,
+    language: extras.language,
+    rating: extras.tmdb_rating,
+  });
+  let providersRow = "";
+  if (extrasLoading) {
+    providersRow = `<div class="detail-providers-row"><span class="providers-label">Where to watch</span><span class="providers-empty">Loading…</span></div>`;
+  } else if (providers.length || extras.provider_region) {
+    const chips = providers.length
+      ? providers.map((provider) => {
+          const href = safeExternalHref(provider.url || extras.provider_link);
+          const contents = `${provider.logo_url ? `<img src="${esc(provider.logo_url)}" alt="" width="20" height="20" loading="lazy" />` : ""}<span>${esc(provider.name)}</span>${provider.access_type ? `<span class="provider-access">${esc(provider.access_type)}</span>` : ""}`;
+          return href
+            ? `<a class="provider-chip" href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(provider.access_type || "Watch")} ${esc(provider.name)}${region ? ` in ${esc(region)}` : ""}">${contents}</a>`
+            : `<span class="provider-chip">${contents}</span>`;
+        }).join("")
+      : `<span class="providers-empty">No streaming listings found for this region.</span>`;
+    providersRow = `<div class="detail-providers-row"><span class="providers-label">Where to watch${region ? ` · ${esc(region)}` : ""}</span>${chips}</div>`;
+  }
+
+  document.title = `${item.title} | Explore | MovieList`;
+  $("#detail-page-body").innerHTML = `
+    <div class="detail-page-toolbar">
+      <button type="button" class="detail-back" id="btn-back-explore-preview">← Back to Explore</button>
+      <div class="detail-toolbar-right">
+        <span class="detail-save-state">Explore title</span>
+      </div>
+    </div>
+    <div class="explore-preview-content" id="explore-preview-content">
+      <div class="detail-hero" id="explore-hero">
+        <div class="detail-hero-media">
+          ${backdrop}
+          <div class="detail-hero-scrim" aria-hidden="true"></div>
+          <button type="button" class="detail-hero-play" id="btn-preview-play" aria-label="Play trailer for ${esc(item.title)}" title="Play trailer">▶</button>
+          <div class="detail-hero-top-actions">
+            <button type="button" class="detail-hero-chip" id="btn-preview-share" title="Copy link to this title">Share</button>
+          </div>
+        </div>
+      </div>
+      <div class="detail-cols">
+        <div class="detail-main-col">
+          <div class="detail-head">
+            ${poster}
+            <div class="detail-hero-info">
+              <div class="detail-meta" id="detail-meta-line">${meta}</div>
+              <h1 class="detail-title">${esc(item.title)}</h1>
+              <div class="detail-info-grid${infoHtml ? "" : " hidden"}" id="detail-info-grid">${infoHtml}</div>
+            </div>
+          </div>
+          <div class="detail-main">
+            <section class="detail-overview-section">
+              <h2 class="detail-section-title">Overview</h2>
+              <p class="detail-overview">${esc(item.overview || "No synopsis available yet.")}</p>
+              ${item.genres && item.genres.length ? `<div class="detail-genre-chips">${item.genres.slice(0, 6).map((g) => `<span class="genre-chip">${esc(g)}</span>`).join("")}</div>` : ""}
+            </section>
+            <section class="detail-extras-section explore-preview-cast-section" aria-label="Cast">
+              ${extrasLoading ? `<div class="cast-block"><div class="section-header cast-header"><h2 class="detail-section-title">Cast</h2></div><p class="explore-preview-muted">Loading cast…</p></div>` : castStripMarkup("Cast", extras.cast, {
+                hint: extras.cast && extras.cast.some((person) => person.clickable) ? "Click an actor to view filmography" : "",
+                emptyText: "Cast details are not available for this title.",
+              })}
+            </section>
+            ${!extrasLoading && extras.crew && extras.crew.length ? `<section class="detail-extras-section explore-preview-crew-section" aria-label="Crew">${castStripMarkup("Crew", extras.crew)}</section>` : ""}
+            <section class="detail-meter-section">
+              ${meterPanelMarkup({ panelId: "explore-rating-panel", verdict })}
+            </section>
+          </div>
+        </div>
+        <aside class="detail-side" aria-label="Actions and where to watch">
+          <button type="button" class="detail-side-watch" id="btn-preview-watch">▶ Watch</button>
+          <div class="detail-status-pills" role="group" aria-label="Save to your library">
+            <button type="button" class="status-pill primary" data-status-val="completed" data-preview-add="completed">✓ Mark as Watched</button>
+            <div class="detail-secondary-actions">
+              <button type="button" class="status-pill" data-status-val="plan_to_watch" data-preview-add="plan_to_watch">+ Watchlist</button>
+              <button type="button" class="status-pill" data-status-val="watching" data-preview-add="watching">◉ Watching</button>
+            </div>
+          </div>
+          <div class="detail-providers-card${providersRow ? "" : " hidden"}">
+            ${providersRow}
+          </div>
+        </aside>
+      </div>
+    </div>`;
+
+  $("#btn-back-explore-preview").onclick = closeExplorePreview;
+  const previewWatchBtn = $("#btn-preview-watch");
+  if (previewWatchBtn) {
+    previewWatchBtn.onclick = () => openWatchForExternal(item, extras);
+  }
+  const previewPlayBtn = $("#btn-preview-play");
+  if (previewPlayBtn) {
+    previewPlayBtn.onclick = () => {
+      if (extras.trailer_key) openTrailerModal(item.title, extras.trailer_key);
+      else openWatchForExternal(item, extras);
+    };
+  }
+  const previewShareBtn = $("#btn-preview-share");
+  if (previewShareBtn) {
+    previewShareBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        showToast("Link copied to clipboard");
+      } catch {
+        showToast("Could not copy the link");
+      }
+    };
+  }
+  bindMeterPanel($("#explore-rating-panel"), {
+    getVerdict: () => state.previewVerdict,
+    onSelect: (key) => {
+      state.previewVerdict = state.previewVerdict === key ? null : key;
+      renderExplorePreview();
+    },
+  });
+  $("#explore-preview-content").querySelectorAll("[data-preview-add]").forEach((button) => {
+    button.onclick = async () => {
+      const originalText = button.textContent;
+      button.disabled = true;
+      button.textContent = "Saving…";
+      const saved = await addExternalTitle(item, button.dataset.previewAdd, button, state.previewVerdict);
+      if (saved) closeExplorePreview();
+      else {
+        button.disabled = false;
+        button.textContent = originalText;
+      }
+    };
+  });
+  $("#explore-preview-content").querySelectorAll("[data-person-id]").forEach((button) => {
+    button.onclick = () => openPersonPage(button.dataset.personId);
+  });
+  wireStripNav($("#explore-preview-content"));
+}
+
+function getExploreRoute() {
+  return getExploreRouteItemFromHistory();
+}
+
+async function openExploreTitlePage(entry, { fromRoute = false } = {}) {
+  const item = entry;
+  if (!item) return;
+  if (item.already_in_library) return openDetailPage(Number(item.already_in_library.id));
+  state.previewTrigger = document.activeElement;
+  state.previewItem = { ...item, extras: {}, extrasLoading: true };
+  state.previewVerdict = null;
+  const requestId = ++state.previewRequestId;
+  state.detailReturnTab = "search";
+  state.detailId = null;
+  state.page = "explore-detail";
+  state.personId = null;
+  state.tab = "search";
+  localStorage.setItem("ml_tab", "search");
+  document.querySelectorAll(".tab-btn").forEach((button) => button.classList.toggle("active", button.dataset.tab === "search"));
+  updateTabIndicator();
+  document.body.classList.add("detail-route");
+  if (!fromRoute) {
+    const routeParams = new URLSearchParams({
+      title: item.title || "",
+      category: item.category || "",
+      year: item.year || "",
+      poster: item.poster_url || "",
+      overview: item.overview || "",
+      episodes: item.total_episodes || 1,
+      seasons: item.total_seasons || 1,
+    });
+    (item.genres || []).slice(0, 6).forEach((genre) => routeParams.append("genre", genre));
+    const routePath = `/explore/${encodeURIComponent(item.external_source)}/${encodeURIComponent(item.external_id)}?${routeParams.toString()}`;
+    history.pushState({ movieListExploreTitle: true, previewItem: item, returnTab: "search" }, "", routePath);
+  }
+  ["#search-view", "#library-view", "#person-page"].forEach((selector) => {
+    const el = $(selector);
+    if (el) el.classList.add("hidden");
+  });
+  $("#detail-page").classList.remove("hidden");
+  renderExplorePreview();
+  window.scrollTo(0, 0);
+
+  const params = new URLSearchParams({
+    source: item.external_source || "",
+    id: item.external_id || "",
+    title: item.title || "",
+    category: item.category || "",
+  });
+  try {
+    const extras = await api(`/api/explore/extras?${params.toString()}`);
+    if (requestId !== state.previewRequestId || !state.previewItem) return;
+    state.previewItem = { ...state.previewItem, extras: extras || {}, extrasLoading: false };
+    renderExplorePreview();
+  } catch {
+    if (requestId !== state.previewRequestId || !state.previewItem) return;
+    state.previewItem = { ...state.previewItem, extras: {}, extrasLoading: false };
+    renderExplorePreview();
+  }
+}
+
+function openExplorePreview(index) {
+  const item = state.onlineResults[index];
+  if (!item) return;
+  return openExploreTitlePage(item);
+}
+
+function closeExplorePreview() {
+  state.previewRequestId += 1;
+  const returnTab = state.detailReturnTab || "search";
+  state.previewItem = null;
+  state.previewVerdict = null;
+  const trigger = state.previewTrigger;
+  state.previewTrigger = null;
+  if (history.state?.movieListExploreTitle && window.location.pathname.startsWith("/explore/")) {
+    state.tab = returnTab;
+    localStorage.setItem("ml_tab", returnTab);
+    history.back();
+    return;
+  }
+  if (window.location.pathname.startsWith("/explore/")) {
+    history.replaceState({ movieListTab: returnTab }, "", "/");
+  }
+  switchTab(returnTab, { updateRoute: false });
+  if (trigger?.isConnected) trigger.focus();
+}
+
+function externalPosterCardHtml(r, idx, attrPrefix) {
+  const dup = r.already_in_library;
+  const category = CATEGORY_LABELS[r.category] || "Title";
+  const meta = [category, r.year].filter(Boolean).join(" · ");
+  const poster = r.poster_url
+    ? `<img class="poster-card-img" src="${esc(r.poster_url)}" alt="" data-poster-title="${esc(r.title)}" data-poster-category="${esc(category)}" data-poster-year="${esc(r.year || "")}" loading="lazy" decoding="async" />`
+    : `<div class="poster-card-fallback" aria-hidden="true"><span class="poster-fallback-cat">${esc(category)}</span><span class="poster-fallback-title">${esc(r.title)}</span><span class="poster-fallback-year">${esc(r.year || "")}</span></div>`;
+  const previewAttr = attrPrefix === "data-add-credit" ? "data-preview-credit" : "data-preview-rec";
+  const opener = dup
+    ? `data-open="${dup.id}" role="link" tabindex="0" aria-label="Open ${esc(r.title)}"`
+    : `${previewAttr}="${idx}" role="link" tabindex="0" aria-label="Open ${esc(r.title)}"`;
+  const actions = dup
+    ? `<div class="online-added"><span class="dup-badge">In ${dup.status === "plan_to_watch" ? "Watchlist" : CATEGORY_LABELS[dup.category] || "Library"}</span></div>`
+    : `<button class="btn btn-sm btn-primary" ${attrPrefix}="${idx}" data-add-status="completed">+ Watched</button>` +
+      `<button class="btn btn-sm" ${attrPrefix}="${idx}" data-add-status="plan_to_watch">+ Watchlist</button>`;
+  return `
+    <article class="poster-card online-poster-card">
+      <div class="poster-card-art" ${opener}>
+        ${poster}
+      </div>
+      <div class="poster-card-text">
+        <div class="poster-card-title">${esc(r.title)}</div>
+        <div class="poster-card-meta"><span>${esc(meta)}</span></div>
+      </div>
+      <div class="online-actions">${actions}</div>
+    </article>
+  `;
+}
+
+async function loadDetailExtras(item) {
+  let extras = state.extrasCache.get(item.id);
+  if (!extras) {
+    try {
+      extras = await api(`/api/items/${item.id}/extras`);
+      state.extrasCache.set(item.id, extras);
+    } catch {
+      extras = {};
+    }
+  }
+  if (state.page !== "detail" || state.detailId !== item.id) return;
+
+  const metaLine = $("#detail-meta-line");
+  const heroMedia = $(".detail-hero-media");
+  if (heroMedia && extras.backdrop_url) {
+    let backdrop = heroMedia.querySelector(".detail-hero-backdrop");
+    if (!backdrop) {
+      backdrop = document.createElement("img");
+      backdrop.className = "detail-hero-backdrop";
+      backdrop.alt = "";
+      backdrop.setAttribute("aria-hidden", "true");
+      heroMedia.prepend(backdrop);
+    }
+    backdrop.src = extras.backdrop_url;
+  }
+  if (metaLine) {
+    const extraMeta = [];
+    const runtimeText = formatRuntime(extras.runtime);
+    if (runtimeText) extraMeta.push(runtimeText);
+    if (extras.tmdb_rating) extraMeta.push(`★ ${extras.tmdb_rating}`);
+    if (extraMeta.length) {
+      metaLine.insertAdjacentHTML("beforeend", extraMeta.map((m) => `<span>${esc(m)}</span>`).join(""));
+    }
+  }
+
+  const infoGrid = $("#detail-info-grid");
+  if (infoGrid) {
+    const infoHtml = detailInfoMarkup({
+      source: extras.source || item.external_source,
+      director: extras.director,
+      genres: item.genres,
+      country: extras.country,
+      language: extras.language,
+      rating: extras.tmdb_rating,
+    });
+    infoGrid.innerHTML = infoHtml;
+    infoGrid.classList.toggle("hidden", !infoHtml);
+  }
+
+  const heroPlay = $("#btn-hero-play");
+  if (heroPlay && extras.trailer_key) {
+    heroPlay.onclick = () => openTrailerModal(item.title, extras.trailer_key);
+    heroPlay.setAttribute("aria-label", `Play trailer for ${item.title}`);
+    heroPlay.title = "Play trailer";
+  }
+
+  const providersEl = $("#detail-providers");
+  if (providersEl && ((extras.providers && extras.providers.length > 0) || extras.provider_region)) {
+    const regionNames = { IN: "India", US: "United States", GB: "United Kingdom" };
+    const regionName = regionNames[extras.provider_region] || extras.provider_region;
+    const providerList = extras.providers || [];
+    providersEl.innerHTML = `<span class="providers-label">Where to watch${regionName ? ` · ${esc(regionName)}` : ""}</span>` +
+      (providerList.length
+        ? providerList.map((p) => {
+            const url = safeExternalHref(p.url || extras.provider_link);
+            const content = `${p.logo_url ? `<img src="${esc(p.logo_url)}" alt="" width="20" height="20" loading="lazy" />` : ""}<span>${esc(p.name)}</span>${p.access_type ? `<span class="provider-access">${esc(p.access_type)}</span>` : ""}`;
+            return url
+              ? `<a class="provider-chip" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.access_type || "Watch")} ${esc(p.name)}${regionName ? ` in ${esc(regionName)}` : ""}">${content}</a>`
+              : `<span class="provider-chip">${content}</span>`;
+          }).join("")
+        : `<span class="providers-empty">No streaming listings found for this region.</span>`);
+    providersEl.classList.remove("hidden");
+    const providersCard = providersEl.closest(".detail-providers-card");
+    if (providersCard) providersCard.classList.remove("hidden");
+  }
+
+  const castEl = $("#detail-cast-section");
+  if (castEl && extras.cast && extras.cast.length > 0) {
+    castEl.innerHTML = castStripMarkup("Cast", extras.cast, {
+      hint: extras.cast.some((c) => c.clickable) ? "Click an actor to view filmography" : "",
+      emptyText: "Cast details are not available for this title.",
+    });
+    castEl.classList.remove("hidden");
+    wireStripNav(castEl);
+    castEl.querySelectorAll("[data-person-id]").forEach((btn) => {
+      btn.onclick = () => openPersonPage(btn.dataset.personId);
+    });
+  }
+
+  const crewEl = $("#detail-crew-section");
+  if (crewEl && extras.crew && extras.crew.length > 0) {
+    crewEl.innerHTML = castStripMarkup("Crew", extras.crew, { emptyText: "Crew details are not available for this title." });
+    crewEl.classList.remove("hidden");
+    wireStripNav(crewEl);
+    crewEl.querySelectorAll("[data-person-id]").forEach((btn) => {
+      btn.onclick = () => openPersonPage(btn.dataset.personId);
+    });
+  }
+
+  const recsEl = $("#detail-recs-section");
+  if (recsEl && extras.recommendations && extras.recommendations.length > 0) {
+    recsEl.innerHTML = `
+      <div class="section-header">
+        <h3 class="detail-section-title">More Like This</h3>
+        <span class="section-hint">${extras.recommendations.length} similar titles</span>
+      </div>
+      <div class="poster-row">
+        ${extras.recommendations.map((r, idx) => externalPosterCardHtml(r, idx, "data-add-rec")).join("")}
+      </div>
+    `;
+    recsEl.classList.remove("hidden");
+    recsEl.querySelectorAll("[data-add-rec]").forEach((btn) => {
+      btn.onclick = () => addExternalTitle(extras.recommendations[Number(btn.dataset.addRec)], btn.dataset.addStatus, btn);
+    });
+    recsEl.querySelectorAll("[data-preview-rec]").forEach((el) => {
+      el.onclick = () => openExploreTitlePage(extras.recommendations[Number(el.dataset.previewRec)]);
+    });
+  }
+}
+
+async function renderPersonPage(personId) {
+  const container = $("#person-page-body");
+  document.title = "Actor | MovieList";
+  container.innerHTML = `
+    <div class="detail-page-toolbar">
+      <button type="button" class="detail-back" id="btn-person-back">← Back</button>
+    </div>
+    <div class="detail-not-found"><p>Loading actor profile…</p></div>
+  `;
+  $("#btn-person-back").onclick = closePersonPage;
+
+  let person = state.personCache.get(personId);
+  if (!person) {
+    try {
+      person = await api("/api/person/" + personId + "?page=1");
+      if (!person || !person.id) throw new Error("The actor profile did not return any data.");
+      state.personCache.set(personId, person);
+    } catch (err) {
+      if (state.page !== "person" || state.personId !== personId) return;
+      container.innerHTML = `
+        <div class="detail-page-toolbar">
+          <button type="button" class="detail-back" id="btn-person-back">← Back</button>
+        </div>
+        <div class="detail-not-found"><h1>Could not load actor</h1><p>${esc(err.message)}. Check that your TMDB key is set in Settings, then try again.</p><button type="button" class="btn btn-primary" id="btn-retry-person">Try again</button></div>
+      `;
+      $("#btn-person-back").onclick = closePersonPage;
+      $("#btn-retry-person").onclick = () => renderPersonPage(personId);
+      return;
+    }
+  }
+  if (state.page !== "person" || state.personId !== personId) return;
+
+  document.title = `${person.name} | MovieList`;
+  const credits = Array.isArray(person.credits) ? person.credits : [];
+  const creditsTotal = Number(person.credits_total) || credits.length;
+  const metaParts = [person.known_for_department, person.birthday, person.place_of_birth].filter(Boolean);
+  container.innerHTML = `
+    <div class="detail-page-toolbar">
+      <button type="button" class="detail-back" id="btn-person-back">← Back</button>
+      <span class="detail-save-state">${credits.length}${creditsTotal > credits.length ? ` of ${creditsTotal}` : ""} titles</span>
+    </div>
+    <div class="person-hero">
+      ${person.profile_url
+        ? `<img class="person-photo" src="${esc(person.profile_url)}" alt="${esc(person.name)}" />`
+        : `<div class="person-photo person-photo-empty">${esc((person.name || "?").slice(0, 1))}</div>`}
+      <div class="person-hero-copy">
+        <span class="library-eyebrow">FILMOGRAPHY</span>
+        <h1 class="detail-title">${esc(person.name)}</h1>
+        ${metaParts.length ? `<div class="detail-meta">${metaParts.map((m) => `<span>${esc(m)}</span>`).join("")}</div>` : ""}
+        ${person.biography ? `<p class="person-bio">${esc(person.biography)}</p>` : ""}
+      </div>
+    </div>
+    <div class="section-header" style="margin-top:20px">
+      <h2 class="section-title">Movies &amp; Shows</h2>
+      <span class="section-hint">${creditsTotal} titles</span>
+    </div>
+    <div class="poster-row" id="person-credits-grid">
+      ${credits.length ? credits.map((c, idx) => externalPosterCardHtml(c, idx, "data-add-credit")).join("") : '<div class="search-empty-state"><strong>No filmography titles were returned.</strong><span>The profile may not have public movie or show credits.</span></div>'}
+    </div>
+    ${person.credits_has_more ? '<div class="person-credit-load-more"><button type="button" class="btn" id="btn-load-more-person">Load more titles</button><span class="section-hint" id="person-credit-load-status" role="status" aria-live="polite"></span></div>' : ''}
+  `;
+  $("#btn-person-back").onclick = closePersonPage;
+  bindPersonCreditActions(personId);
+  const loadMoreButton = $("#btn-load-more-person");
+  if (loadMoreButton) loadMoreButton.onclick = () => loadMorePersonCredits(personId);
+}
+
+function bindPersonCreditActions(personId) {
+  const person = state.personCache.get(personId);
+  const grid = $("#person-credits-grid");
+  if (!person || !grid) return;
+  grid.querySelectorAll("[data-add-credit]").forEach((button) => {
+    button.onclick = () => addExternalTitle(person.credits[Number(button.dataset.addCredit)], button.dataset.addStatus, button);
+  });
+  grid.querySelectorAll("[data-preview-credit]").forEach((el) => {
+    el.onclick = () => openExploreTitlePage(person.credits[Number(el.dataset.previewCredit)]);
+  });
+}
+
+async function loadMorePersonCredits(personId) {
+  const person = state.personCache.get(personId);
+  const button = $("#btn-load-more-person");
+  if (!person || !button || button.disabled || !person.credits_has_more) return;
+  const nextPage = (Number(person.credits_page) || 1) + 1;
+  button.disabled = true;
+  button.textContent = "Loading titles…";
+  const status = $("#person-credit-load-status");
+  if (status) status.textContent = "";
+  try {
+    const data = await api("/api/person/" + personId + "?page=" + nextPage);
+    if (state.page !== "person" || state.personId !== personId) return;
+    const startIndex = person.credits.length;
+    const additions = Array.isArray(data.credits) ? data.credits : [];
+    person.credits.push(...additions);
+    person.credits_page = data.credits_page || nextPage;
+    person.credits_total = data.credits_total || person.credits.length;
+    person.credits_has_more = Boolean(data.credits_has_more);
+    state.personCache.set(personId, person);
+    const grid = $("#person-credits-grid");
+    if (grid && additions.length) {
+      grid.insertAdjacentHTML("beforeend", additions.map((credit, offset) => externalPosterCardHtml(credit, startIndex + offset, "data-add-credit")).join(""));
+      bindPersonCreditActions(personId);
+    }
+    const count = $("#person-page-body .detail-save-state");
+    if (count) count.textContent = person.credits.length + (person.credits_total > person.credits.length ? " of " + person.credits_total : "") + " titles";
+    if (!person.credits_has_more) {
+      button.remove();
+      if (status) status.textContent = "All " + person.credits.length + " titles loaded";
+    } else {
+      button.disabled = false;
+      button.textContent = "Load more titles";
+    }
+  } catch (error) {
+    if (state.page !== "person" || state.personId !== personId) return;
+    button.disabled = false;
+    button.textContent = "Try again";
+    if (status) status.textContent = "Could not load more titles: " + error.message;
+  }
+}
+
+function initEvents() {
+  document.addEventListener("error", (event) => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.dataset.posterTitle) return;
+    const fallback = document.createElement("div");
+    fallback.className = `${image.className} poster-fallback`.trim();
+    const category = document.createElement("span");
+    category.className = "poster-fallback-cat";
+    category.textContent = image.dataset.posterCategory || "Title";
+    const title = document.createElement("span");
+    title.className = "poster-fallback-title";
+    title.textContent = image.dataset.posterTitle;
+    const year = document.createElement("span");
+    year.className = "poster-fallback-year";
+    year.textContent = image.dataset.posterYear || "";
+    fallback.append(category, title, year);
+    fallback.setAttribute("role", "img");
+    fallback.setAttribute("aria-label", `${category.textContent}: ${title.textContent}`);
+    image.replaceWith(fallback);
+  }, true);
+
+  // Brand returns to the library's Movies home.
+  $("#brand-home").addEventListener("click", (event) => {
+    event.preventDefault();
+    switchTab("movie");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  const libSearchBtn = $("#btn-library-search");
+  if (libSearchBtn) libSearchBtn.addEventListener("click", () => switchTab("search"));
+
+  // Delegated card/list/search clicks
+  document.addEventListener("click", (e) => {
+    // Close any open poster quick-action menus
+    if (!e.target.closest(".poster-more")) {
+      document.querySelectorAll(".poster-menu:not(.hidden)").forEach((menu) => {
+        if (!menu.contains(e.target)) menu.classList.add("hidden");
+      });
+    }
+    const seeAll = e.target.closest("[data-seeall]");
+    if (seeAll) {
+      e.preventDefault();
+      e.stopPropagation();
+      return openSeeAll(seeAll.dataset.seeall);
+    }
+    const cardMenu = e.target.closest("[data-card-menu]");
+    if (cardMenu) {
+      e.preventDefault();
+      e.stopPropagation();
+      const card = cardMenu.closest(".poster-card");
+      const menu = card ? card.querySelector(".poster-menu") : null;
+      const wasOpen = menu && !menu.classList.contains("hidden");
+      document.querySelectorAll(".poster-menu:not(.hidden)").forEach((m) => m.classList.add("hidden"));
+      if (menu && !wasOpen) menu.classList.remove("hidden");
+      return;
+    }
+    const goExplore = e.target.closest("[data-go-explore]");
+    if (goExplore) {
+      e.preventDefault();
+      return switchTab("search");
+    }
+    const preview = e.target.closest("[data-preview-online]");
+    if (preview) {
+      e.preventDefault();
+      e.stopPropagation();
+      return openExplorePreview(Number(preview.dataset.previewOnline));
+    }
+    const watchOnlineBtn = e.target.closest("[data-watch-online]");
+    if (watchOnlineBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const entry = state.onlineResults[Number(watchOnlineBtn.dataset.watchOnline)];
+      return openWatchForExternal(entry);
+    }
+    const watchBtn = e.target.closest("[data-watch]");
+    if (watchBtn) {
+      e.stopPropagation();
+      return openWatchModal(Number(watchBtn.dataset.watch));
+    }
+    const plus = e.target.closest("[data-ep-plus]");
+    if (plus) {
+      e.stopPropagation();
+      return stepEpisode(Number(plus.dataset.epPlus), 1);
+    }
+    const minus = e.target.closest("[data-ep-minus]");
+    if (minus) {
+      e.stopPropagation();
+      return stepEpisode(Number(minus.dataset.epMinus), -1);
+    }
+    const watched = e.target.closest("[data-mark-watched]");
+    if (watched) {
+      e.stopPropagation();
+      return markWatched(Number(watched.dataset.markWatched));
+    }
+    const addOnline = e.target.closest("[data-add-online]");
+    if (addOnline) {
+      e.stopPropagation();
+      return addOnlineResult(Number(addOnline.dataset.addOnline), addOnline.dataset.addStatus);
+    }
+    const open = e.target.closest("[data-open]");
+    if (open) {
+      return openDetailPage(Number(open.dataset.open));
+    }
+  });
+
+  // Filters & view mode
+  $("#status-filter-group").addEventListener("click", (e) => {
+    const pill = e.target.closest(".pill");
+    if (!pill) return;
+    state.statusFilter = pill.dataset.status;
+    state.homeView = false;
+    $("#status-filter-group").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p === pill));
+    renderLibrary();
+  });
+
+  $("#verdict-filter").addEventListener("change", (e) => {
+    state.verdictFilter = e.target.value;
+    state.homeView = false;
+    renderLibrary();
+  });
+
+  $("#genre-filter").addEventListener("change", (e) => {
+    state.genreFilter = e.target.value;
+    state.homeView = false;
+    renderLibrary();
+  });
+
+  const homeBackBtn = $("#btn-home-back");
+  if (homeBackBtn) {
+    homeBackBtn.addEventListener("click", () => {
+      resetLibraryFilters();
+      state.homeView = true;
+      renderLibrary();
+    });
+  }
+
+  $("#sort-select").value = state.sort;
+  $("#sort-select").addEventListener("change", (e) => {
+    state.sort = e.target.value;
+    localStorage.setItem("ml_sort", state.sort);
+    state.homeView = false;
+    renderLibrary();
+  });
+
+  document.querySelectorAll(".view-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === state.view);
+    btn.addEventListener("click", () => {
+      state.view = btn.dataset.view;
+      localStorage.setItem("ml_view", state.view);
+      document.querySelectorAll(".view-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderLibrary();
+    });
+  });
+
+  // Watchlist Randomizer
+  $("#btn-pick-random").addEventListener("click", () => {
+    const pool = getFilteredLibraryItems();
+    if (pool.length === 0) return showToast("Watchlist is empty!");
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    openDetailPage(pick.id);
+  });
+
+  // Search
+  const libSearchInput = $("#library-search-input");
+  const clearLibSearchBtn = $("#btn-clear-library-search");
+  if (libSearchInput) {
+    libSearchInput.addEventListener("input", () => {
+      state.tabQueries[state.tab] = libSearchInput.value;
+      state.homeView = !libSearchInput.value.trim() && state.tabQueries[state.tab] === "" ? state.homeView : false;
+      if (clearLibSearchBtn) clearLibSearchBtn.hidden = !libSearchInput.value.trim();
+      renderLibrary();
+    });
+    libSearchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && libSearchInput.value) {
+        e.stopPropagation();
+        libSearchInput.value = "";
+        state.tabQueries[state.tab] = "";
+        state.homeView = true;
+        if (clearLibSearchBtn) clearLibSearchBtn.hidden = true;
+        renderLibrary();
+      }
+    });
+  }
+  if (clearLibSearchBtn && libSearchInput) {
+    clearLibSearchBtn.addEventListener("click", () => {
+      libSearchInput.value = "";
+      state.tabQueries[state.tab] = "";
+      state.homeView = true;
+      clearLibSearchBtn.hidden = true;
+      renderLibrary();
+      libSearchInput.focus();
+    });
+  }
+
+  document.querySelectorAll("#search-type-pills [data-search-type]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextType = btn.dataset.searchType;
+      if (state.searchType === nextType) return;
+      state.searchType = nextType;
+      document.querySelectorAll("#search-type-pills [data-search-type]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      renderLocalSearch();
+      if ($("#global-search-input").value.trim()) {
+        runOnlineSearch();
+      } else {
+        loadTrending();
+      }
+    });
+  });
+  $("#recent-searches").addEventListener("click", (event) => {
+    if (event.target.closest("[data-clear-recent-searches]")) {
+      try { localStorage.removeItem("ml_recent_searches"); } catch { /* Ignore unavailable storage. */ }
+      renderRecentSearches();
+      return;
+    }
+    const chip = event.target.closest("[data-recent-search]");
+    if (!chip) return;
+    $("#global-search-input").value = chip.dataset.recentSearch;
+    $("#global-search-input").dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  setupOnlineInfiniteScroll();
+  setupHorizontalWheelScroll();
+  $("#search-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    runOnlineSearch();
+  });
+  let searchTimer = null;
+  $("#global-search-input").addEventListener("input", () => {
+    updateSearchControls();
+    renderLocalSearch();
+    state.searchRequestId++;
+    state.searchController?.abort();
+    state.searchController = null;
+    state.loadMoreController?.abort();
+    state.loadMoreController = null;
+    state.onlineLoadingMore = false;
+    state.onlineMoreError = false;
+    updateOnlinePagination();
+    clearTimeout(searchTimer);
+    const query = $("#global-search-input").value.trim();
+    if (!query) {
+      loadTrending();
+    } else if (query.length < 2) {
+      runOnlineSearch();
+    } else {
+      const key = `${state.searchType || "all"}:${query.toLocaleLowerCase().replace(/\s+/g, " ")}`;
+      const cached = state.searchCache.get(key);
+      if (cached && Date.now() - cached.savedAt < cached.ttlMs) {
+        runOnlineSearch();
+      } else {
+        state.onlineResults = [];
+        state.onlinePage = 0;
+        state.onlineHasMore = false;
+        $("#online-search-status").textContent = "Waiting to search…";
+        $("#online-search-results").removeAttribute("aria-busy");
+        $("#online-search-results").innerHTML = '<div class="search-empty-state"><strong>Searching for “' + esc(query) + '”</strong><span>Your library matches are already updated above.</span></div>';
+        searchTimer = setTimeout(runOnlineSearch, 250);
+      }
+    }
+  });
+  $("#global-search-input").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && e.currentTarget.value) {
+      e.preventDefault();
+      e.currentTarget.value = "";
+      e.currentTarget.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  $("#btn-clear-search").addEventListener("click", () => {
+    $("#global-search-input").value = "";
+    $("#global-search-input").dispatchEvent(new Event("input", { bubbles: true }));
+    $("#global-search-input").focus();
+  });
+  // Forms and settings panels
+  const updateManualEpisodeFields = () => {
+    const category = $("#manual-category").value;
+    $("#manual-episode-fields").classList.toggle("hidden", category !== "show" && category !== "anime_show");
+  };
+  $("#manual-category").addEventListener("change", updateManualEpisodeFields);
+  updateManualEpisodeFields();
+  $("#btn-manual-add").onclick = () => {
+    $("#manual-add-error").classList.add("hidden");
+    $("#manual-modal").classList.remove("hidden");
+    lockPageScroll();
+    $("#manual-add-form").querySelector('[name="title"]').focus();
+  };
+  $("#close-manual-modal").onclick = () => {
+    $("#manual-modal").classList.add("hidden");
+    unlockPageScroll();
+  };
+  $("#manual-modal").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) {
+      e.currentTarget.classList.add("hidden");
+      unlockPageScroll();
+    }
+  });
+
+  $("#manual-add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const submit = e.target.querySelector('[type="submit"]');
+    const error = $("#manual-add-error");
+    submit.disabled = true;
+    submit.textContent = "Saving…";
+    error.classList.add("hidden");
+    const genres = (fd.get("genres") || "")
+      .toString()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      const created = await api("/api/items", {
+        method: "POST",
+        body: JSON.stringify({
+          title: fd.get("title"),
+          category: fd.get("category"),
+          status: fd.get("status"),
+          year: fd.get("year") ? Number(fd.get("year")) : null,
+          total_seasons: Number(fd.get("total_seasons") || 1),
+          total_episodes: Number(fd.get("total_episodes") || 1),
+          poster_url: fd.get("poster_url") || null,
+          genres,
+          notes: fd.get("notes") || null,
+        }),
+      });
+      e.target.reset();
+      updateManualEpisodeFields();
+      $("#manual-modal").classList.add("hidden");
+      unlockPageScroll();
+      await loadAll();
+      switchTab(created.status === "plan_to_watch" ? "watchlist" : created.category);
+      showToast(`Added "${created.title}"`);
+    } catch (err) {
+      error.textContent = `Could not add title: ${err.message}`;
+      error.classList.remove("hidden");
+    } finally {
+      submit.disabled = false;
+      submit.textContent = "Save to Library";
+    }
+  });
+
+  const viewStatsBtn = $("#btn-view-stats");
+  const settingsStats = $("#settings-stats");
+  if (viewStatsBtn && settingsStats) {
+    viewStatsBtn.onclick = () => {
+      const show = settingsStats.classList.toggle("hidden") === false;
+      viewStatsBtn.textContent = show ? "Hide Stats" : "View Stats";
+      if (show) renderStats();
+    };
+  }
+
+  // Settings & Backup
+  $("#btn-settings").onclick = async () => {
+    try {
+      const s = await api("/api/settings");
+      $("#settings-tmdb-key").value = s.tmdb_api_key || "";
+      $("#settings-modal").classList.remove("hidden");
+      lockPageScroll();
+    } catch (err) {
+      showToast(`Could not open settings: ${err.message}`);
+    }
+  };
+  $("#close-settings-modal").onclick = () => {
+    $("#settings-modal").classList.add("hidden");
+    unlockPageScroll();
+  };
+  $("#settings-modal").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) {
+      e.currentTarget.classList.add("hidden");
+      unlockPageScroll();
+    }
+  });
+
+  $("#btn-save-settings").onclick = async () => {
+    const button = $("#btn-save-settings");
+    button.disabled = true;
+    button.textContent = "Saving…";
+    try {
+      await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ tmdb_api_key: $("#settings-tmdb-key").value.trim() }),
+      });
+      $("#settings-modal").classList.add("hidden");
+      unlockPageScroll();
+      state.trendingCache = {};
+      state.searchCache.clear();
+      if (state.tab === "search") {
+        if ($("#global-search-input").value.trim()) {
+          runOnlineSearch();
+        } else {
+          loadTrending();
+        }
+      }
+      showToast("Settings saved");
+    } catch (err) {
+      showToast(`Could not save settings: ${err.message}`);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Save API Key";
+    }
+  };
+
+  $("#btn-export-json").onclick = async () => {
+    try {
+      const items = await api("/api/export");
+      const blob = new Blob([JSON.stringify(items, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      const objectUrl = URL.createObjectURL(blob);
+      a.href = objectUrl;
+      a.download = `movielist-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err) {
+      showToast(`Could not export backup: ${err.message}`);
+    }
+  };
+
+  $("#input-import-json").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = await api("/api/import", { method: "POST", body: text });
+      $("#settings-modal").classList.add("hidden");
+      unlockPageScroll();
+      await loadAll();
+      showToast(`Imported ${res.imported} items`);
+    } catch (err) {
+      showToast(`Could not import backup: ${err.message}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  $("#close-trailer-modal").onclick = closeTrailerModal;
+  $("#btn-trailer-reload").onclick = reloadTrailerFrame;
+  $("#btn-trailer-theater").onclick = toggleTrailerTheater;
+  $("#btn-trailer-fullscreen").onclick = toggleTrailerFullscreen;
+  $("#trailer-frame").addEventListener("load", () => {
+    clearTimeout(trailerState.loadTimer);
+    setPlayerLoading("#trailer-loading-overlay", false);
+  });
+  $("#trailer-modal").addEventListener("click", (e) => {
+    if (e.target === $("#trailer-modal")) closeTrailerModal();
+  });
+
+  $("#close-watch-modal").onclick = closeWatchModal;
+  $("#btn-watch-reload").onclick = reloadWatchFrame;
+  $("#btn-watch-save-watchlist").onclick = async () => {
+    const entry = watchState.externalItem;
+    const btn = $("#btn-watch-save-watchlist");
+    if (!entry || !btn) return;
+    const saved = await addExternalTitle(entry, "plan_to_watch", btn);
+    if (saved && saved.id) {
+      watchState.itemId = saved.id;
+      watchState.externalItem = null;
+      watchState.seasons = getWatchSeasonsList(saved).map((s) => ({ ...s }));
+      btn.classList.add("hidden");
+      $("#btn-watch-episodes").classList.toggle("hidden", !watchState.isShow);
+      $("#watch-sync-status").textContent = "Saved to Watchlist • Progress syncs automatically";
+      showToast(`Saved "${saved.title}" to Watchlist`);
+    }
+  };
+  $("#watch-frame").addEventListener("load", () => {
+    watchState.frameLoaded = true;
+    clearTimeout(watchState.loadTimer);
+    clearTimeout(watchState.fallbackTimer);
+    setPlayerLoading("#watch-loading-overlay", false);
+    const fallbackBtn = $("#btn-watch-fallback");
+    if (fallbackBtn) fallbackBtn.classList.add("hidden");
+  });
+  $("#btn-watch-fallback").onclick = tryFallbackSource;
+  $("#watch-source-select").onchange = (e) => {
+    setWatchSource(e.target.value);
+  };
+  $("#btn-watch-episodes").onclick = () => toggleWatchEpisodePanel();
+  $("#close-watch-episode-panel").onclick = () => toggleWatchEpisodePanel(false);
+  $("#btn-watch-theater").onclick = toggleWatchTheater;
+  $("#btn-watch-fullscreen").onclick = toggleWatchFullscreen;
+  $("#watch-modal").addEventListener("click", (e) => {
+    if (e.target === $("#watch-modal")) closeWatchModal();
+  });
+  $("#btn-watch-prev-ep").onclick = () => stepWatchEpisode(-1);
+  $("#btn-watch-next-ep").onclick = () => stepWatchEpisode(1);
+  $("#watch-season-select").onchange = (e) => {
+    watchState.season = Number(e.target.value) || 1;
+    watchState.episode = 1;
+    populateWatchEpisodeSelects();
+    loadWatchFrame(0);
+    renderWatchEpisodePanel();
+  };
+  $("#watch-episode-select").onchange = (e) => {
+    watchState.episode = Number(e.target.value) || 1;
+    loadWatchFrame(0);
+    updateWatchEpisodeNav();
+  };
+  $("#watch-quality-select").onchange = (e) => {
+    const quality = e.target.value || "1080p";
+    localStorage.setItem("cinelite_quality", quality);
+    const frame = $("#watch-frame");
+    if (watchState.source === "cinelite" && frame && frame.contentWindow) {
+      frame.contentWindow.postMessage({ type: "CINELITE_SYNC_SETTINGS", preferredQuality: quality }, CINELITE_ORIGIN);
+    }
+  };
+
+  window.addEventListener("message", (event) => {
+    if (event.origin === VIDEASY_ORIGIN || event.origin === "https://videasy.org") {
+      let data = event.data;
+      if (typeof data === "string") {
+        try {
+          data = JSON.parse(data);
+        } catch {
+          return;
+        }
+      }
+      if (!data || typeof data !== "object") return;
+      const progressPct = Number(data.progress || 0);
+      const payload = {
+        currentTime: Number(data.timestamp || 0),
+        duration: Number(data.duration || 0),
+        progress: progressPct,
+        completed: progressPct >= 95,
+        season: data.season != null ? Number(data.season) : watchState.season,
+        episode: data.episode != null ? Number(data.episode) : watchState.episode,
+      };
+      if (watchState.itemId && payload.duration > 0) {
+        const pct = Math.round(progressPct);
+        const timeStr = formatDuration(payload.currentTime);
+        const durStr = ` / ${formatDuration(payload.duration)}`;
+        $("#watch-sync-status").textContent = payload.completed
+          ? `Completed • ${timeStr}${durStr}`
+          : `Synced • ${timeStr}${durStr} (${pct}%)`;
+        syncPlaybackToServer(payload, payload.completed);
+      }
+      return;
+    }
+
+    if (event.origin !== CINELITE_ORIGIN) return;
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+
+    if (data.type === "CINELITE_EXIT_PLAYER") {
+      closeWatchModal();
+      return;
+    }
+
+    if (data.type === "CINELITE_PLAYBACK_PROGRESS" && data.payload) {
+      const p = data.payload;
+      if (watchState.itemId) {
+        const pct = Math.round(Number(p.progress || 0));
+        const timeStr = formatDuration(p.currentTime);
+        const durStr = p.duration ? ` / ${formatDuration(p.duration)}` : "";
+        $("#watch-sync-status").textContent = p.completed
+          ? `Completed • ${timeStr}${durStr}`
+          : `Synced • ${timeStr}${durStr} (${pct}%)`;
+        syncPlaybackToServer(p, Boolean(p.completed));
+      }
+    }
+  });
+
+  document.addEventListener("wheel", preventBackgroundModalScroll, { passive: false, capture: true });
+  document.addEventListener("touchmove", preventBackgroundModalScroll, { passive: false, capture: true });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    const watchOpen = !$("#watch-modal").classList.contains("hidden");
+    const trailerOpen = !$("#trailer-modal").classList.contains("hidden");
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "");
+    if (trailerOpen && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === "f") {
+        e.preventDefault();
+        toggleTrailerFullscreen();
+        return;
+      }
+      if (key === "t") {
+        e.preventDefault();
+        toggleTrailerTheater();
+        return;
+      }
+    }
+    if (watchOpen && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === "e" && watchState.isShow) {
+        e.preventDefault();
+        toggleWatchEpisodePanel();
+        return;
+      }
+      if (key === "f") {
+        e.preventDefault();
+        toggleWatchFullscreen();
+        return;
+      }
+      if (key === "t") {
+        e.preventDefault();
+        toggleWatchTheater();
+        return;
+      }
+      if (key === "[" && watchState.isShow) {
+        e.preventDefault();
+        stepWatchEpisode(-1);
+        return;
+      }
+      if (key === "]" && watchState.isShow) {
+        e.preventDefault();
+        stepWatchEpisode(1);
+        return;
+      }
+    }
+    if (e.key === "Escape") {
+      if (!$("#watch-modal").classList.contains("hidden")) {
+        closeWatchModal();
+      } else if (!$("#trailer-modal").classList.contains("hidden")) {
+        closeTrailerModal();
+      } else if (!$("#manual-modal").classList.contains("hidden")) {
+        $("#manual-modal").classList.add("hidden");
+        unlockPageScroll();
+      } else if (!$("#settings-modal").classList.contains("hidden")) {
+        $("#settings-modal").classList.add("hidden");
+        unlockPageScroll();
+      } else if (state.page === "person") {
+        closePersonPage();
+      } else if (state.page === "detail") {
+        closeDetailPage();
+      } else if (state.page === "explore-detail") {
+        closeExplorePreview();
+      }
+    } else if (
+      e.key === "/" &&
+      !document.querySelector(".modal-backdrop:not(.hidden)") &&
+      !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "")
+    ) {
+      e.preventDefault();
+      const controls = $("#controls-bar");
+      if (state.page === "library" && $("#library-search-input") && controls && !controls.classList.contains("hidden")) {
+        $("#library-search-input").focus();
+      } else {
+        switchTab("search");
+      }
+    }
+  });
+
+  window.addEventListener("popstate", syncPageFromLocation);
+  window.addEventListener("resize", () => updateTabIndicator(true));
+  document.fonts?.ready?.then(() => updateTabIndicator(true));
+}
+
+initEvents();
+const initialExploreItem = getExploreRoute();
+const initialPersonId = getPersonRouteId();
+const initialDetailId = getDetailRouteId();
+if (initialExploreItem) {
+  openExploreTitlePage(initialExploreItem, { fromRoute: true });
+} else if (initialPersonId) {
+  openPersonPage(initialPersonId, { fromRoute: true });
+} else if (initialDetailId) {
+  state.detailReturnTab = state.tab;
+  openDetailPage(initialDetailId, { fromRoute: true });
+} else {
+  switchTab(state.tab);
+}
+loadAll();
