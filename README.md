@@ -40,6 +40,8 @@ Then open <http://127.0.0.1:3001>.
 
 Add a TMDB API key in **Settings → TMDB API Key → Save API Key** to enable movie and show search, trending titles, and more metadata. Anime search uses Tenrai and does not require a TMDB key.
 
+To get a key, create or sign in to a [TMDB account](https://www.themoviedb.org/), open your account settings, and select **API** from the sidebar to apply for an API key. Accept TMDB's terms and complete the application. TMDB recommends doing this in a desktop browser. See the [TMDB getting started guide](https://developer.themoviedb.org/docs/getting-started) for details.
+
 The key is saved in MovieList's local database. You can also set `TMDB_API_KEY` in a local `.env` file; keep that file private and do not commit it.
 
 ## Use MovieList
