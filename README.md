@@ -63,7 +63,9 @@ Export a JSON backup from **Settings → Export JSON Backup** and store it somew
 ## Project files
 
 - `server.py` — Python HTTP server, API, and SQLite storage
-- `static/index.html` — app shell and dialogs
-- `static/app.js` — interface behavior
-- `static/styles.css` — layout and visual styles
+- `static/<page>/index.html` — route entry pages for Movies, Shows, Anime, Watchlist, Explore, Franchises, titles, and people
+- `static/shared/app-shell.html` — shared app layout and dialogs
+- `static/shared/app.js` — shared interface behavior and route handling
+- `static/shared/styles.css` — shared layout and visual styles
+- `static/page-loader.js` — loads the shared app into each route page
 - `start.sh` — starts the app and opens the browser

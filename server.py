@@ -38,6 +38,8 @@ SEARCH_EMPTY_CACHE_TTL_SECONDS = 45
 SEARCH_CACHE_MAX_ENTRIES = 128
 SEARCH_CACHE_LOCK = threading.Lock()
 SEARCH_CACHE: dict[tuple[str, str, str, int], tuple[float, list[dict], bool, bool]] = {}
+POSTER_CACHE_LOCK = threading.Lock()
+POSTER_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
 
 
 def load_dotenv() -> None:
@@ -792,6 +794,73 @@ def search_online(query: str, search_type: str, page: int = 1) -> tuple[list[dic
     return combined, has_tmdb_key, has_more
 
 
+def wikipedia_poster_url(title: str) -> str | None:
+    clean_title = " ".join(title.strip().split())
+    if len(clean_title) < 2:
+        return None
+    page_title = quote(clean_title.replace(" ", "_"), safe="")
+    summary = request_json("https://en.wikipedia.org/api/rest_v1/page/summary/" + page_title, timeout=4)
+    if not isinstance(summary, dict) or summary.get("type") == "disambiguation":
+        return None
+    thumbnail = summary.get("thumbnail") or summary.get("originalimage") or {}
+    image_url = thumbnail.get("source") if isinstance(thumbnail, dict) else None
+    if image_url and image_url.startswith("https://upload.wikimedia.org/"):
+        return image_url
+
+    search = request_json(
+        "https://en.wikipedia.org/w/api.php",
+        [
+            ("action", "query"), ("generator", "search"), ("gsrsearch", clean_title),
+            ("gsrnamespace", "0"), ("gsrlimit", "5"), ("prop", "pageimages"),
+            ("piprop", "thumbnail"), ("pithumbsize", "500"), ("format", "json"),
+        ],
+        timeout=4,
+    )
+    pages = (search or {}).get("query", {}).get("pages", {})
+    wanted = re.sub(r"[^a-z0-9]+", "", clean_title.lower())
+    candidates = sorted(
+        pages.values(),
+        key=lambda page: 0 if re.sub(r"[^a-z0-9]+", "", page.get("title", "").lower()) == wanted else 1,
+    )
+    for candidate in candidates:
+        candidate_title = re.sub(r"[^a-z0-9]+", "", candidate.get("title", "").lower())
+        thumbnail = (candidate.get("thumbnail") or {}).get("source")
+        if thumbnail and wanted and (candidate_title == wanted or candidate_title.startswith(wanted)):
+            return thumbnail
+    return None
+
+
+def lookup_marvel_poster(title: str, media_kind: str) -> str | None:
+    clean_title = " ".join(title.strip().split())
+    kind = "movie" if media_kind == "movie" else "show"
+    cache_key = (kind, clean_title.casefold())
+    now = time.monotonic()
+    with POSTER_CACHE_LOCK:
+        cached = POSTER_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+
+    wanted = re.sub(r"[^a-z0-9]+", "", clean_title.lower()).removeprefix("the")
+    api_key = get_tmdb_key()
+    poster_url = None
+    results, _ = tmdb_search_kind(api_key, clean_title, kind, 1) if api_key else ([], False)
+    matches = []
+    for result in results:
+        candidate = re.sub(r"[^a-z0-9]+", "", str(result.get("title") or "").lower()).removeprefix("the")
+        if result.get("poster_url") and candidate:
+            score = 2 if candidate == wanted else 1 if candidate.startswith(wanted) or wanted.startswith(candidate) else 0
+            if score:
+                matches.append((score, result["poster_url"]))
+    if matches:
+        poster_url = max(matches, key=lambda match: match[0])[1]
+    if not poster_url:
+        poster_url = wikipedia_poster_url(clean_title)
+
+    with POSTER_CACHE_LOCK:
+        POSTER_CACHE[cache_key] = (time.monotonic() + (1800 if poster_url else 90), poster_url)
+    return poster_url
+
+
 def tmdb_tv_details(api_key: str, external_id: str) -> dict | None:
     if not api_key.strip():
         return None
@@ -837,11 +906,46 @@ def resolve_tmdb_title(item: dict, api_key: str) -> tuple[str, str] | None:
     return kind, str(matches[0][1]["id"])
 
 
+
+def fetch_item_backdrop(item: dict) -> str | None:
+    source = str(item.get("external_source") or "")
+    external_id = str(item.get("external_id") or "").strip()
+    kind = "movie" if source == "tmdb_movie" else "tv" if source == "tmdb_tv" else ""
+    api_key = get_tmdb_key()
+    if not api_key:
+        return None
+    if not kind or not external_id:
+        resolved = resolve_tmdb_title(item, api_key)
+        if not resolved:
+            return None
+        kind, external_id = resolved
+
+    cache_key = (kind, external_id)
+    now = time.monotonic()
+    with BACKDROP_CACHE_LOCK:
+        cached = BACKDROP_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+
+    details = request_json(
+        f"https://api.themoviedb.org/3/{kind}/{quote(external_id, safe='')}",
+        [("api_key", api_key)],
+        timeout=SEARCH_HTTP_TIMEOUT_SECONDS,
+    ) or {}
+    path = details.get("backdrop_path")
+    backdrop_url = f"https://image.tmdb.org/t/p/w780{path}" if path else None
+    with BACKDROP_CACHE_LOCK:
+        BACKDROP_CACHE[cache_key] = (time.monotonic() + (1800 if backdrop_url else 120), backdrop_url)
+    return backdrop_url
+
+
 ANILIST_ID_CACHE: dict[str, str | None] = {}
 EXTRAS_CACHE_TTL_SECONDS = 1200
 EXTRAS_CACHE_MAX_ENTRIES = 192
 EXTRAS_CACHE_LOCK = threading.Lock()
 EXTRAS_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
+BACKDROP_CACHE_LOCK = threading.Lock()
+BACKDROP_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
 TRENDING_CACHE_TTL_SECONDS = 600
 TRENDING_CACHE_LOCK = threading.Lock()
 TRENDING_CACHE: dict[tuple[str, int], tuple[float, list[dict], bool]] = {}
@@ -1136,7 +1240,7 @@ def _fetch_item_extras_uncached(item: dict, source: str, external_id: str) -> di
             "source": source,
             "external_id": external_id,
             "anilist_id": None,
-            "backdrop_url": "https://image.tmdb.org/t/p/w1280" + data["backdrop_path"] if data.get("backdrop_path") else None,
+            "backdrop_url": "https://image.tmdb.org/t/p/w780" + data["backdrop_path"] if data.get("backdrop_path") else None,
             "stream_seasons": [
                 {
                     "season": int(season.get("season_number") or 0),
@@ -1532,6 +1636,10 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 TRENDING_CACHE.clear()
             with PERSON_CACHE_LOCK:
                 PERSON_CACHE.clear()
+            with POSTER_CACHE_LOCK:
+                POSTER_CACHE.clear()
+            with BACKDROP_CACHE_LOCK:
+                BACKDROP_CACHE.clear()
             return 200, {"tmdb_api_key": key}
 
         if method in ("GET", "HEAD") and path == "/api/export":
@@ -1550,6 +1658,16 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 "has_more": has_more,
             }
 
+        if method == "GET" and path == "/api/poster/lookup":
+            title = self.query_value(query, "title", "")
+            media_kind = self.query_value(query, "type", "show")
+            poster_url = (
+                wikipedia_poster_url(title)
+                if self.query_value(query, "provider", "") == "wiki"
+                else lookup_marvel_poster(title, media_kind)
+            )
+            return 200, {"poster_url": poster_url}
+
         if method == "GET" and path == "/api/trending":
             search_type = self.query_value(query, "type", "all")
             page = normalize_page(self.query_value(query, "page", "1"))
@@ -1562,7 +1680,7 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 "has_more": has_more,
             }
 
-        if method == "GET" and path == "/api/explore/extras":
+        if method == "GET" and path in ("/api/explore/extras", "/api/explore/backdrop"):
             source = str(self.query_value(query, "source", "") or "").strip()
             external_id = str(self.query_value(query, "id", "") or "").strip()
             title = str(self.query_value(query, "title", "") or "").strip()
@@ -1584,6 +1702,8 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 "external_source": source,
                 "external_id": external_id,
             }
+            if path == "/api/explore/backdrop":
+                return 200, {"backdrop_url": fetch_item_backdrop(preview_item)}
             return 200, fetch_item_extras(preview_item)
 
         if method == "POST" and path == "/api/items":
@@ -1631,7 +1751,7 @@ class MovieListHandler(BaseHTTPRequestHandler):
             )
             return 200, response
 
-        match = re.fullmatch(r"/api/items/(\d+)(?:/(episode|extras|progress))?", path)
+        match = re.fullmatch(r"/api/items/(\d+)(?:/(episode|extras|backdrop|progress))?", path)
         if match:
             item_id = int(match.group(1))
             sub = match.group(2)
@@ -1641,6 +1761,12 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 if item is None:
                     raise ApiError(404, "Item not found")
                 return 200, fetch_item_extras(item)
+            if method == "GET" and sub == "backdrop":
+                with db_connection() as connection:
+                    item = get_item(connection, item_id)
+                if item is None:
+                    raise ApiError(404, "Item not found")
+                return 200, {"backdrop_url": fetch_item_backdrop(item)}
             if method == "POST" and sub == "progress":
                 if not isinstance(payload, dict):
                     raise ApiError(400, "Invalid progress payload")
@@ -1686,8 +1812,17 @@ class MovieListHandler(BaseHTTPRequestHandler):
             return
         if target.is_dir():
             target = target / "index.html"
-        if not target.is_file() and re.fullmatch(r"/(?:title|person)/\d+/?|/explore/(?:tmdb_movie|tmdb_tv|jikan)/\d+/?", decoded):
-            target = STATIC_DIR / "index.html"
+        if not target.is_file():
+            route_pages = (
+                (r"/title/\d+/?", STATIC_DIR / "title" / "index.html"),
+                (r"/person/\d+/?", STATIC_DIR / "person" / "index.html"),
+                (r"/explore/(?:tmdb_movie|tmdb_tv|jikan)/\d+/?", STATIC_DIR / "explore" / "index.html"),
+                (r"/franchises/marvel-television/?", STATIC_DIR / "franchises" / "marvel-television" / "index.html"),
+            )
+            for pattern, page_target in route_pages:
+                if re.fullmatch(pattern, decoded):
+                    target = page_target
+                    break
         if not target.is_file():
             self.send_json(404, {"error": "Not found"})
             return

@@ -106,6 +106,7 @@ html, body {
   background: none;
   border: none;
   color: var(--text-muted);
+  text-decoration: none;
   font-size: 13px;
   font-weight: 500;
   padding: 10px 12px;
@@ -1779,7 +1780,7 @@ select:disabled {
 
 .continue-thumb {
   width: 48px;
-  height: 70px;
+  height: 60px;
   border-radius: 6px;
 }
 
@@ -8168,7 +8169,7 @@ body.detail-route .main-content {
   margin-bottom: 22px;
   padding: 8px 0;
   border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 0;
   border-radius: 0;
   background: rgba(8, 8, 10, 0.32);
   box-shadow: none;
@@ -8267,7 +8268,7 @@ body.detail-route .main-content {
   display: grid;
   grid-auto-flow: column;
   grid-template-columns: none;
-  grid-template-rows: repeat(2, auto);
+  grid-template-rows: auto;
   grid-auto-columns: 260px;
   gap: 18px 10px;
   max-width: 100%;
@@ -8282,7 +8283,7 @@ body.detail-route .main-content {
 }
 .home-verdict-row:focus-visible { outline: 2px solid #c084fc; outline-offset: 4px; }
 .poster-card { padding: 10px 10px 12px; border-radius: 14px; }
-.poster-card-art { aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.06); }
+.poster-card-art { aspect-ratio: 0.72; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.06); }
 .poster-card-img { width: 100%; height: 100%; object-fit: cover; }
 .poster-card-title {
   display: -webkit-box;
@@ -8336,6 +8337,9 @@ body.detail-route .main-content {
 
 /* Explore */
 .search-view { max-width: 100%; }
+.search-view .poster-row:not(.single-row) {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
 .search-hero {
   display: flex;
   min-height: 0;
@@ -9686,17 +9690,380 @@ textarea:focus {
   #watch-modal .watch-episode-nav #btn-watch-episodes { margin-left: 0; }
 }
 
-/* Let each page use the full viewport width with a consistent responsive gutter. */
+/* Keep the site content comfortably narrow on wide screens. */
 .main-content,
 body.detail-route .main-content {
   width: 100%;
-  max-width: none;
-  margin-inline: 0;
-  padding-inline: clamp(24px, 6vw, 104px);
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 3vw, 32px);
+}
+
+.topbar-inner,
+.tab-bar {
+  width: 100%;
+  max-width: 1240px !important;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 3vw, 32px) !important;
+}
+
+.topbar {
+  width: min(calc(100% - 32px), 1480px);
+  height: 70px;
+  margin: 12px auto 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(16, 16, 18, 0.58);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
 }
 
 .topbar-inner {
-  width: 100%;
+  height: 100%;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 14px !important;
+}
+
+.topbar-inner .brand-logo {
+  height: 36px;
+}
+
+.topbar-inner .topbar-actions .btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.topbar .tab-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  gap: 5px;
+}
+
+.topbar .tab-bar {
+  flex: 1 1 auto;
+  width: auto;
   max-width: none !important;
-  padding-inline: clamp(24px, 6vw, 104px) !important;
+  margin-inline: auto !important;
+  justify-content: center;
+  padding-inline: 4px !important;
+}
+
+@media (min-width: 901px) {
+  .topbar-inner { position: relative; }
+  .topbar .tab-bar {
+    position: static;
+    flex: 1 1 auto;
+    width: auto;
+    transform: none;
+    justify-content: center !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .topbar .tab-bar {
+    justify-content: center !important;
+    width: 100%;
+    padding-inline: 8px !important;
+  }
+}
+
+.search-view .poster-row:not(.single-row) {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  .search-view .poster-row:not(.single-row) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .search-view .poster-row:not(.single-row) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Keep the ambient color wash attached to the whole page viewport. */
+html {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(133, 0, 255, 0.11), transparent 62%),
+    radial-gradient(ellipse at 100% 65%, rgba(40, 90, 150, 0.075), transparent 48%),
+    radial-gradient(ellipse at 0% 80%, rgba(116, 35, 92, 0.07), transparent 52%);
+  background-size: 100% 100%, 150% 150%, 150% 150%;
+  animation: ambient-gradient-drift 32s ease-in-out infinite alternate;
+  background-attachment: fixed;
+}
+
+body { background: transparent !important; }
+
+@keyframes ambient-gradient-drift {
+  from { background-position: 50% 0%, 100% 70%, 0% 80%; }
+  to { background-position: 50% 100%, 0% 20%, 100% 10%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { animation: none; }
+}
+
+@keyframes poster-arrive {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.poster-row .poster-card,
+.poster-row .online-poster-card {
+  animation: poster-arrive 420ms var(--ease-out-expo) backwards;
+  transition: transform 220ms var(--ease-out-expo), border-color 180ms ease, box-shadow 220ms ease;
+}
+
+.poster-row .poster-card:nth-child(2),
+.poster-row .online-poster-card:nth-child(2) { animation-delay: 35ms; }
+.poster-row .poster-card:nth-child(3),
+.poster-row .online-poster-card:nth-child(3) { animation-delay: 70ms; }
+.poster-row .poster-card:nth-child(4),
+.poster-row .online-poster-card:nth-child(4) { animation-delay: 105ms; }
+.poster-row .poster-card:nth-child(5),
+.poster-row .online-poster-card:nth-child(5) { animation-delay: 140ms; }
+
+.poster-row .poster-card:hover,
+.poster-row .online-poster-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poster-row .poster-card,
+  .poster-row .online-poster-card {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (min-width: 1500px) {
+  body.detail-route .main-content {
+    max-width: 1680px;
+  }
+}
+
+body.detail-route .detail-hero {
+  position: relative;
+  margin-top: calc(-1 * (var(--topbar-h, 76px) + 20px));
+}
+
+body.detail-route .detail-hero::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 -180px;
+  height: 360px;
+  background: linear-gradient(180deg, rgba(7, 7, 7, 0) 0%, rgba(7, 7, 7, 0.45) 42%, #070707 100%);
+  pointer-events: none;
+}
+
+@media (min-width: 901px) {
+  body.detail-route .main-content {
+    max-width: 1240px;
+  }
+
+  #detail-recs-section .poster-row {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+@media (max-width: 900px) {
+  #detail-recs-section .poster-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  #detail-recs-section .poster-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.franchise-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+}
+
+.franchise-row { min-width: 0; }
+.franchise-row .home-row-head { margin-bottom: 12px; }
+.franchise-row .home-row-title { font-size: 21px; }
+
+.marvel-television-card {
+  padding: 0;
+  cursor: pointer;
+  display: block;
+  width: min(100%, 540px);
+  aspect-ratio: 1000 / 402.473;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: #ed1d24;
+  transition: transform 220ms ease, border-color 180ms ease, box-shadow 220ms ease;
+}
+.marvel-television-card:hover { transform: translateY(-3px); border-color: rgba(212, 79, 79, 0.42); box-shadow: 0 16px 34px rgba(0, 0, 0, 0.28); }
+.marvel-television-logo { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media (max-width: 600px) {
+  .marvel-television-card { width: 100%; }
+}
+
+.marvel-tv-history { max-width: 1000px; margin-inline: auto; }
+.marvel-tv-back { margin: 0 0 20px; padding: 7px 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; cursor: pointer; }
+.marvel-tv-back:hover { color: var(--text); }
+.marvel-tv-history-heading { margin-bottom: 34px; }
+.marvel-tv-history-heading h1 { margin-bottom: 8px; font-size: clamp(26px, 4vw, 40px); letter-spacing: -0.035em; }
+.marvel-tv-history-heading p { color: var(--text-muted); }
+.marvel-tv-timeline { display: flex; flex-direction: column; gap: 34px; }
+.marvel-tv-era h2 { margin-bottom: 12px; font-size: 20px; }
+.marvel-tv-poster-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 14px; }
+.marvel-tv-poster-card { min-width: 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.075); border-radius: 12px; background: rgba(17, 17, 20, 0.86); transition: transform 200ms ease, border-color 180ms ease, box-shadow 200ms ease; }
+.marvel-tv-poster-card:hover { transform: translateY(-3px); border-color: rgba(255, 255, 255, 0.16); box-shadow: 0 12px 26px rgba(0, 0, 0, 0.25); }
+.marvel-tv-poster { position: relative; display: grid; aspect-ratio: 2 / 3; place-items: center; overflow: hidden; background: radial-gradient(ellipse at 70% 20%, rgba(212, 79, 79, 0.3), transparent 42%), linear-gradient(145deg, #33202a, #17151c 68%, #0d0d10); }
+.marvel-tv-poster::after { position: absolute; inset: 45% 0 0; background: linear-gradient(180deg, transparent, rgba(5, 5, 7, 0.78)); content: ""; pointer-events: none; }
+.marvel-tv-poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.marvel-tv-poster.has-poster .marvel-tv-poster-fallback { display: none; }
+.marvel-tv-poster-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; color: rgba(255, 255, 255, 0.88); text-align: center; }
+.marvel-tv-poster-fallback strong { position: relative; z-index: 1; font-size: 15px; line-height: 1.2; text-wrap: balance; }
+.marvel-tv-poster-fallback span { font-size: 30px; font-weight: 750; letter-spacing: -0.06em; }
+.marvel-tv-poster-fallback small { position: absolute; z-index: 1; right: 7px; bottom: 7px; left: 7px; color: rgba(255, 255, 255, 0.85); font-size: 9px; line-height: 1.3; }
+.marvel-tv-poster-copy { display: flex; min-height: 96px; flex-direction: column; gap: 5px; padding: 10px; }
+.marvel-tv-poster-copy strong { display: -webkit-box; overflow: hidden; color: var(--text); font-size: 12px; line-height: 1.3; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.marvel-tv-poster-copy span { color: #d78c8c; font-size: 10px; }
+.marvel-tv-poster-copy small { display: -webkit-box; overflow: hidden; margin-top: auto; color: var(--text-muted); font-size: 10px; line-height: 1.3; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.marvel-tv-source { display: inline-block; margin-top: 34px; color: var(--text-muted); font-size: 12px; text-decoration: none; }
+.marvel-tv-source:hover { color: var(--text); }
+@media (max-width: 600px) {
+  .marvel-tv-poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .marvel-tv-poster-copy { min-height: 90px; padding: 8px; }
+}
+
+.page-loading { min-height: 100vh; }
+.page-load-status { width: min(100% - 32px, 720px); margin: 18vh auto 0; color: var(--text, #f5f3f8); text-align: center; }
+.page-load-status p { color: var(--text-muted, #a5a1ad); }
+.page-load-status button { margin-top: 12px; padding: 10px 16px; border: 1px solid rgba(255,255,255,.16); border-radius: 999px; background: rgba(255,255,255,.07); color: inherit; font: inherit; cursor: pointer; }
+.marvel-tv-poster { width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: center; cursor: pointer; }
+.marvel-tv-poster:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.marvel-tv-poster[aria-busy="true"] { cursor: progress; }
+
+/* Movie detail: blend the hero artwork into the page instead of cutting it off. */
+body.detail-route {
+  background:
+    radial-gradient(ellipse 78vw 620px at 50% -90px, rgba(105, 47, 154, 0.2), transparent 74%),
+    radial-gradient(ellipse 72vw 540px at 100% 420px, rgba(58, 34, 91, 0.1), transparent 75%),
+    #070707;
+}
+#detail-page-body::before {
+  display: block;
+  height: min(1220px, calc(100vh + 420px));
+  background-image:
+    radial-gradient(ellipse at 52% 10%, rgba(113, 55, 158, 0.2), transparent 55%),
+    linear-gradient(180deg, rgba(7, 7, 7, 0.1) 0%, rgba(7, 7, 7, 0.28) 42%, rgba(7, 7, 7, 0.78) 74%, #070707 100%),
+    var(--detail-backdrop-image);
+  background-position: center top;
+  background-size: cover;
+  filter: blur(14px) saturate(1.12);
+  transform: translateX(-50%) scale(1.025);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 40%, rgba(0, 0, 0, 0.72) 68%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 40%, rgba(0, 0, 0, 0.72) 68%, transparent 100%);
+}
+body.detail-route .detail-hero::before {
+  inset: auto 0 -280px;
+  height: 520px;
+  z-index: 2;
+  background: linear-gradient(180deg, rgba(7, 7, 7, 0) 0%, rgba(7, 7, 7, 0.22) 26%, rgba(7, 7, 7, 0.68) 62%, #070707 100%);
+  pointer-events: none;
+}
+body.detail-route .detail-hero-media::after {
+  height: min(74%, 500px);
+  background: linear-gradient(180deg, rgba(7, 7, 7, 0) 0%, rgba(7, 7, 7, 0.16) 34%, rgba(7, 7, 7, 0.62) 72%, #070707 100%);
+}
+body.detail-route .detail-hero-backdrop {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 50%, rgba(0, 0, 0, 0.84) 68%, rgba(0, 0, 0, 0.3) 88%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 50%, rgba(0, 0, 0, 0.84) 68%, rgba(0, 0, 0, 0.3) 88%, transparent 100%);
+}
+body.detail-route .detail-hero-scrim {
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.08) 36%, rgba(7, 7, 7, 0.38) 62%, rgba(7, 7, 7, 0.82) 84%, #070707 100%),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.2), transparent 54%);
+}
+.detail-head .detail-poster {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.48), 0 0 32px rgba(112, 47, 168, 0.12);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 90%, rgba(0, 0, 0, 0.78) 96%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 90%, rgba(0, 0, 0, 0.78) 96%, transparent 100%);
+}
+@media (max-width: 700px) {
+  #detail-page-body::before { height: min(980px, calc(100vh + 320px)); }
+  body.detail-route .detail-hero::before { height: 420px; bottom: -220px; }
+}
+
+/* Blend the backdrop into the page below the hero. */
+#detail-page-body::before {
+  display: none;
+}
+body.detail-route .detail-hero {
+  isolation: isolate;
+  overflow: visible;
+}
+body.detail-route .detail-hero::before {
+  display: none;
+}
+body.detail-route .detail-hero-media { z-index: 1; }
+body.detail-route .detail-cols { position: relative; z-index: 2; }
+
+/* Let the title poster sit naturally in the hero instead of ending like a card. */
+body.detail-route .detail-head { position: relative; isolation: isolate; }
+body.detail-route .detail-head::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: -54px;
+  left: -82px;
+  width: 420px;
+  height: 470px;
+  background: radial-gradient(ellipse at 48% 45%, rgba(111, 54, 160, 0.2), rgba(18, 13, 24, 0.12) 48%, transparent 76%);
+  filter: blur(30px);
+  pointer-events: none;
+}
+body.detail-route .detail-head .detail-poster,
+body.detail-route .detail-head .detail-hero-info {
+  position: relative;
+  z-index: 1;
+}
+body.detail-route .detail-head .detail-poster {
+  border: 0;
+  box-shadow: 0 20px 42px rgba(0, 0, 0, 0.36), 0 0 34px rgba(111, 54, 160, 0.1);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 74%, rgba(0, 0, 0, 0.9) 84%, rgba(0, 0, 0, 0.52) 94%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 74%, rgba(0, 0, 0, 0.9) 84%, rgba(0, 0, 0, 0.52) 94%, transparent 100%);
+}
+@media (max-width: 700px) {
+  body.detail-route .detail-head::before { left: -30px; width: 280px; height: 330px; }
+}
+
+/* Fade the hero backdrop into the page below it without repeating the image. */
+body.detail-route .detail-hero-media::after {
+  display: block;
+  inset: auto 0 -520px;
+  height: 700px;
+  background: linear-gradient(180deg, rgba(7, 7, 7, 0.04) 0%, rgba(7, 7, 7, 0.2) 24%, rgba(7, 7, 7, 0.62) 52%, rgba(7, 7, 7, 0.9) 76%, #070707 100%);
+}
+body.detail-route .detail-hero-backdrop {
+  filter: brightness(0.78) saturate(0.84);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 48%, rgba(0, 0, 0, 0.82) 72%, rgba(0, 0, 0, 0.28) 92%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 48%, rgba(0, 0, 0, 0.82) 72%, rgba(0, 0, 0, 0.28) 92%, transparent 100%);
+}
+body.detail-route .detail-hero-scrim {
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(7, 7, 7, 0.06) 28%, rgba(7, 7, 7, 0.2) 58%, rgba(7, 7, 7, 0.52) 100%),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.2), transparent 58%);
 }

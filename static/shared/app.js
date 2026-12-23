@@ -1,9 +1,21 @@
-const VALID_TABS = new Set(["movie", "show", "anime_show", "anime_movie", "watchlist", "search"]);
+const VALID_TABS = new Set(["movie", "show", "anime_show", "anime_movie", "watchlist", "franchises", "search"]);
 const VALID_VIEWS = new Set(["grid", "list"]);
 const VALID_SORTS = new Set(["updated", "verdict", "year", "title"]);
+const TAB_ROUTES = { movie: "/movies", show: "/shows", anime_show: "/anime", anime_movie: "/anime", watchlist: "/watchlist", franchises: "/franchises", search: "/explore" };
+
+function tabFromLocation() {
+  const path = window.location.pathname.replace(/\/$/, "") || "/";
+  if (path === "/shows") return "show";
+  if (path === "/anime") return "anime_show";
+  if (path === "/watchlist") return "watchlist";
+  if (path === "/franchises" || path === "/franchises/marvel-television") return "franchises";
+  if (path === "/explore") return "search";
+  if (path === "/movies" || path === "/") return "movie";
+  return null;
+}
 
 const state = {
-  tab: VALID_TABS.has(localStorage.getItem("ml_tab")) ? localStorage.getItem("ml_tab") : "movie",
+  tab: tabFromLocation() || (VALID_TABS.has(localStorage.getItem("ml_tab")) ? localStorage.getItem("ml_tab") : "movie"),
   view: VALID_VIEWS.has(localStorage.getItem("ml_view")) ? localStorage.getItem("ml_view") : "grid",
   page: "library",
   detailId: null,
@@ -25,7 +37,7 @@ const state = {
   hasTmdbKey: true,
   searchRequestId: 0,
   searchType: "all",
-  tabQueries: { movie: "", show: "", anime_show: "", anime_movie: "", watchlist: "" },
+  tabQueries: { movie: "", show: "", anime_show: "", anime_movie: "", watchlist: "", franchises: "" },
   trendingCache: {},
   searchCache: new Map(),
   extrasCache: new Map(),
@@ -45,6 +57,7 @@ const state = {
   providerFilter: "all",
   providerMap: new Map(),
   providerLoading: new Set(),
+  marvelTvOpen: /^\/franchises\/marvel-television\/?$/.test(window.location.pathname),
 };
 
 const CATEGORY_LABELS = {
@@ -405,6 +418,7 @@ function updateLibraryIntro(tab) {
     anime_show: "Anime",
     anime_movie: "Anime",
     watchlist: "Watchlist",
+    franchises: "Franchises",
   };
   document.title = `${copy[tab] || "Movies"} | MovieList`;
 }
@@ -417,6 +431,10 @@ function getDetailRouteId() {
 function getPersonRouteId() {
   const match = window.location.pathname.match(/^\/person\/(\d+)\/?$/);
   return match ? Number(match[1]) : null;
+}
+
+function isMarvelTelevisionRoute() {
+  return /^\/franchises\/marvel-television\/?$/.test(window.location.pathname);
 }
 
 function getExploreRouteItemFromHistory() {
@@ -455,7 +473,7 @@ function closeDetailPage() {
     history.back();
     return;
   }
-  if (getDetailRouteId()) history.replaceState({ movieListTab: tab }, "", "/");
+  if (getDetailRouteId()) history.replaceState({ movieListTab: tab }, "", TAB_ROUTES[tab] || "/movies");
   switchTabImpl(tab, { updateRoute: false });
 }
 
@@ -469,7 +487,7 @@ function closePersonPage() {
     openDetailPage(state.personReturnDetailId);
     return;
   }
-  history.replaceState({ movieListTab: state.tab }, "", "/");
+  history.replaceState({ movieListTab: state.tab }, "", TAB_ROUTES[state.tab] || "/movies");
   switchTabImpl(state.tab, { updateRoute: false });
 }
 
@@ -521,6 +539,14 @@ function openPersonPage(personId, { fromRoute = false } = {}) {
 }
 
 function syncPageFromLocation() {
+  if (isMarvelTelevisionRoute()) {
+    state.marvelTvOpen = true;
+    switchTabImpl("franchises", { updateRoute: false });
+    renderLibrary();
+    window.scrollTo(0, 0);
+    return;
+  }
+  state.marvelTvOpen = false;
   const exploreItem = getExploreRouteItemFromHistory();
   if (exploreItem) {
     openExploreTitlePage(exploreItem, { fromRoute: true });
@@ -539,13 +565,18 @@ function syncPageFromLocation() {
     openDetailPage(itemId, { fromRoute: true });
     return;
   }
-  const tab = history.state?.movieListTab || state.tab;
+  const tab = tabFromLocation() || history.state?.movieListTab || state.tab;
   switchTabImpl(tab, { updateRoute: false });
 }
 
 function switchTabImpl(tab, { updateRoute = true } = {}) {
-  if (updateRoute && (getDetailRouteId() || getPersonRouteId() || window.location.pathname.startsWith("/explore/"))) {
-    history.replaceState({ movieListTab: tab }, "", "/");
+  if (updateRoute) {
+    const targetPath = TAB_ROUTES[tab] || "/movies";
+    const fromNestedPage = getDetailRouteId() || getPersonRouteId() || window.location.pathname.startsWith("/explore/") || isMarvelTelevisionRoute();
+    if (window.location.pathname !== targetPath) {
+      const method = fromNestedPage ? "replaceState" : "pushState";
+      history[method]({ movieListTab: tab }, "", targetPath);
+    }
   }
   state.previewRequestId++;
   state.previewItem = null;
@@ -630,7 +661,7 @@ function switchTab(tab, options) {
       const activeView = tab === "search" ? $("#search-view") : $("#library-view");
       if (!activeView) return;
       activeView.classList.remove("tab-view-enter");
-      const tabOrder = ["movie", "show", "anime_show", "watchlist", "search"];
+      const tabOrder = ["movie", "show", "anime_show", "watchlist", "franchises", "search"];
       const oldIndex = tabOrder.indexOf(previousTab);
       const newIndex = tabOrder.indexOf(tab);
       activeView.style.setProperty("--tab-slide-x", newIndex >= oldIndex ? "22px" : "-22px");
@@ -745,7 +776,7 @@ function posterHtml(item, index = 0) {
   `;
   if (!item.poster_url) return fallback;
   const loadAttr = index < 4 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
-  return `<img class="card-poster" src="${esc(item.poster_url)}" alt="" data-open="${item.id}" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || item.category)}" data-poster-year="${item.year || ""}" ${loadAttr} decoding="async" />`;
+  return `<img class="card-poster" src="${esc(posterUrlForSize(item.poster_url))}" alt="" data-open="${item.id}" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || item.category)}" data-poster-year="${item.year || ""}" ${loadAttr} decoding="async" />`;
 }
 
 function cardHtml(item, index = 0) {
@@ -797,7 +828,7 @@ function listRowHtml(item) {
     <div class="list-row" data-open="${item.id}">
       ${
         item.poster_url
-          ? `<img class="list-thumb" src="${esc(item.poster_url)}" alt="" loading="lazy" decoding="async" />`
+          ? `<img class="list-thumb" src="${esc(posterUrlForSize(item.poster_url, "w185"))}" alt="" loading="lazy" decoding="async" />`
           : `<div class="list-thumb"></div>`
       }
       <div>
@@ -843,7 +874,7 @@ function rowCardHtml(item, index = 0) {
   const label = CATEGORY_LABELS[item.category] || "Title";
   const meta = [label, item.year].filter(Boolean).join(" • ");
   const poster = item.poster_url
-    ? `<img class="poster-card-img" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(label)}" data-poster-year="${esc(item.year || "")}" loading="${index < 4 ? "eager" : "lazy"}" decoding="async" />`
+    ? `<img class="poster-card-img" src="${esc(posterUrlForSize(item.poster_url))}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(label)}" data-poster-year="${esc(item.year || "")}" loading="${index < 4 ? "eager" : "lazy"}" decoding="async" />`
     : `<div class="poster-card-fallback"><span class="poster-fallback-cat">${esc(label)}</span><span class="poster-fallback-title">${esc(item.title)}</span><span class="poster-fallback-year">${esc(item.year || "")}</span></div>`;
   const quick = [
     `<button type="button" class="poster-menu-item" data-watch="${item.id}">▶ Watch</button>`,
@@ -943,6 +974,260 @@ function renderHome(container) {
   `).join("");
 }
 
+const MARVEL_TV_TIMELINE = [
+  { era: "X-Men films and series", entries: [
+    [2000, "X-Men", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2003, "X2", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2006, "X-Men: The Last Stand", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2009, "X-Men Origins: Wolverine", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2011, "X-Men: First Class", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2013, "The Wolverine", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2014, "X-Men: Days of Future Past", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2016, "Deadpool", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2016, "X-Men: Apocalypse", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2017, "Legion", "Live-action series", "X-Men universe · streaming series"],
+    [2017, "The Gifted", "Live-action series", "X-Men universe · streaming series"],
+    [2017, "Logan", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2018, "Deadpool 2", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2019, "Dark Phoenix", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2020, "The New Mutants", "Movie", "Fox X-Men universe · outside the MCU"],
+    [2024, "X-Men ’97", "Animated series", "X-Men animated universe · Disney+"],
+  ] },
+  { era: "Marvel Studios films · MCU", entries: [
+    [2008, "Iron Man", "Movie", "MCU · Phase One"],
+    [2010, "Iron Man 2", "Movie", "MCU · Phase One"],
+    [2011, "Thor", "Movie", "MCU · Phase One"],
+    [2011, "Captain America: The First Avenger", "Movie", "MCU · Phase One"],
+    [2012, "The Avengers", "Movie", "MCU · Phase One"],
+    [2013, "Iron Man 3", "Movie", "MCU · Phase Two"],
+    [2013, "Thor: The Dark World", "Movie", "MCU · Phase Two"],
+    [2014, "Captain America: The Winter Soldier", "Movie", "MCU · Phase Two"],
+    [2014, "Guardians of the Galaxy", "Movie", "MCU · Phase Two"],
+    [2015, "Avengers: Age of Ultron", "Movie", "MCU · Phase Two"],
+    [2015, "Ant-Man", "Movie", "MCU · Phase Two"],
+    [2016, "Captain America: Civil War", "Movie", "MCU · Phase Three"],
+    [2016, "Doctor Strange", "Movie", "MCU · Phase Three"],
+    [2017, "Guardians of the Galaxy Vol. 2", "Movie", "MCU · Phase Three"],
+    [2017, "Spider-Man: Homecoming", "Movie", "MCU · Phase Three"],
+    [2017, "Thor: Ragnarok", "Movie", "MCU · Phase Three"],
+    [2018, "Black Panther", "Movie", "MCU · Phase Three"],
+    [2018, "Avengers: Infinity War", "Movie", "MCU · Phase Three"],
+    [2018, "Ant-Man and the Wasp", "Movie", "MCU · Phase Three"],
+    [2019, "Captain Marvel", "Movie", "MCU · Phase Three"],
+    [2019, "Avengers: Endgame", "Movie", "MCU · Phase Three"],
+    [2019, "Spider-Man: Far From Home", "Movie", "MCU · Phase Three"],
+    [2021, "Black Widow", "Movie", "MCU · Phase Four"],
+    [2021, "Shang-Chi and the Legend of the Ten Rings", "Movie", "MCU · Phase Four"],
+    [2021, "Eternals", "Movie", "MCU · Phase Four"],
+    [2021, "Spider-Man: No Way Home", "Movie", "MCU · Phase Four"],
+    [2022, "Doctor Strange in the Multiverse of Madness", "Movie", "MCU · Phase Four"],
+    [2022, "Thor: Love and Thunder", "Movie", "MCU · Phase Four"],
+    [2022, "Black Panther: Wakanda Forever", "Movie", "MCU · Phase Four"],
+    [2023, "Ant-Man and the Wasp: Quantumania", "Movie", "MCU · Phase Five"],
+    [2023, "Guardians of the Galaxy Vol. 3", "Movie", "MCU · Phase Five"],
+    [2023, "The Marvels", "Movie", "MCU · Phase Five"],
+    [2024, "Deadpool & Wolverine", "Movie", "MCU multiverse crossover"],
+    [2025, "Captain America: Brave New World", "Movie", "MCU · Phase Five"],
+    [2025, "Thunderbolts*", "Movie", "MCU · Phase Five"],
+    [2025, "The Fantastic Four: First Steps", "Movie", "MCU · Phase Six"],
+    [2026, "Spider-Man: Brand New Day", "Movie", "MCU · Phase Six"],
+    [2026, "Avengers: Doomsday", "Movie", "MCU · Phase Six"],
+  ] },
+  { era: "Marvel streaming and Netflix series", entries: [
+    [2013, "Agents of S.H.I.E.L.D.", "Live-action series", "MCU-connected · streaming series"],
+    [2015, "Agent Carter", "Live-action series", "MCU-connected · streaming series"],
+    [2015, "Daredevil", "Live-action series", "Marvel Netflix · MCU-connected"],
+    [2015, "Jessica Jones", "Live-action series", "Marvel Netflix · MCU-connected"],
+    [2016, "Luke Cage", "Live-action series", "Marvel Netflix · MCU-connected"],
+    [2016, "Agents of S.H.I.E.L.D.: Slingshot", "Digital mini-series", "MCU-connected · web series"],
+    [2017, "Iron Fist", "Live-action series", "Marvel Netflix · MCU-connected"],
+    [2017, "The Defenders", "Live-action mini-series", "Marvel Netflix · MCU-connected"],
+    [2017, "The Punisher", "Live-action series", "Marvel Netflix · MCU-connected"],
+    [2017, "Runaways", "Live-action series", "Marvel streaming series"],
+    [2018, "Cloak & Dagger", "Live-action series", "Marvel streaming series"],
+  ] },
+  { era: "Disney+ and current Marvel series", entries: [
+    [2021, "WandaVision", "Live-action series", "MCU · Disney+"],
+    [2021, "The Falcon and the Winter Soldier", "Live-action series", "MCU · Disney+"],
+    [2021, "Loki", "Live-action series", "MCU · Disney+ multiverse"],
+    [2021, "Hawkeye", "Live-action series", "MCU · Disney+"],
+    [2021, "What If...?", "Animated anthology", "MCU multiverse · Disney+"],
+    [2022, "Moon Knight", "Live-action series", "MCU · Disney+"],
+    [2022, "Ms. Marvel", "Live-action series", "MCU · Disney+"],
+    [2022, "She-Hulk: Attorney at Law", "Live-action series", "MCU · Disney+"],
+    [2022, "I Am Groot", "Animated shorts", "MCU · Disney+"],
+    [2023, "Secret Invasion", "Live-action series", "MCU · Disney+"],
+    [2024, "Echo", "Live-action series", "MCU · Disney+"],
+    [2024, "What If...? · Seasons 2–3", "Animated anthology", "MCU multiverse · Disney+"],
+    [2024, "Agatha All Along", "Live-action series", "MCU · Disney+"],
+    [2025, "Your Friendly Neighborhood Spider-Man", "Animated series", "Marvel animation · Disney+"],
+    [2025, "Eyes of Wakanda", "Animated series", "MCU · Disney+"],
+    [2025, "Marvel Zombies", "Animated series", "MCU multiverse · Disney+"],
+    [2025, "Daredevil: Born Again", "Live-action series", "MCU · Disney+"],
+    [2025, "Ironheart", "Live-action series", "MCU · Disney+"],
+    [2026, "Daredevil: Born Again · Season 2", "Live-action series", "MCU · Disney+"],
+    [2026, "The Punisher: One Last Kill", "Live-action special", "MCU · Disney+"],
+    [2026, "Wonder Man", "Live-action series", "MCU · Disney+"],
+    [2026, "VisionQuest", "Live-action series", "MCU · Disney+"],
+  ] },
+];
+
+const MARVEL_POSTER_CACHE = new Map();
+const MARVEL_POSTER_QUEUE = [];
+let marvelPosterRequestsActive = 0;
+
+function normalizeMarvelTimelineTitle(title) {
+  return String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^the/, "");
+}
+
+function posterUrlForSize(url, size = "w342") {
+  return String(url || "").replace(/(image\.tmdb\.org\/t\/p\/)(?:w\d+|original)(\/)/, `$1${size}$2`);
+}
+
+function setMarvelPoster(card, posterUrl, allowWikiFallback = true) {
+  if (!posterUrl) return;
+  card.querySelectorAll(":scope > img").forEach((existingImage) => existingImage.remove());
+  card.classList.remove("has-poster");
+  const image = document.createElement("img");
+  image.src = posterUrlForSize(posterUrl, "w342");
+  image.alt = "";
+  image.loading = "eager";
+  image.decoding = "async";
+  image.onload = () => card.classList.add("has-poster");
+  image.onerror = () => {
+    image.remove();
+    if (allowWikiFallback && !card.dataset.posterFallbackTried) {
+      card.dataset.posterFallbackTried = "true";
+      const title = (card.dataset.title || "").split(" · ")[0].trim();
+      api(`/api/poster/lookup?title=${encodeURIComponent(title)}&type=${encodeURIComponent(card.dataset.kind || "show")}&provider=wiki`)
+        .then((data) => {
+          if (data.poster_url && data.poster_url !== posterUrl) setMarvelPoster(card, data.poster_url, false);
+          else card.classList.remove("has-poster");
+        })
+        .catch(() => card.classList.remove("has-poster"));
+    } else {
+      card.classList.remove("has-poster");
+    }
+  };
+  card.prepend(image);
+}
+
+function pumpMarvelPosterQueue() {
+  while (marvelPosterRequestsActive < 8 && MARVEL_POSTER_QUEUE.length) {
+    const card = MARVEL_POSTER_QUEUE.shift();
+    if (!card.isConnected) continue;
+    const title = card.dataset.title;
+    const kind = card.dataset.kind || "all";
+    const cacheKey = `${kind}:${title.toLowerCase()}`;
+    if (MARVEL_POSTER_CACHE.has(cacheKey)) {
+      setMarvelPoster(card, MARVEL_POSTER_CACHE.get(cacheKey));
+      continue;
+    }
+    marvelPosterRequestsActive++;
+    const searchTitle = title.split(" · ")[0].trim();
+    api(`/api/poster/lookup?title=${encodeURIComponent(searchTitle)}&type=${encodeURIComponent(kind)}`)
+      .then((data) => {
+        if (data.poster_url) {
+          MARVEL_POSTER_CACHE.set(cacheKey, data.poster_url);
+          setMarvelPoster(card, data.poster_url);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        marvelPosterRequestsActive--;
+        pumpMarvelPosterQueue();
+      });
+  }
+}
+
+function observeMarvelTimelinePosters(container) {
+  const cards = [...container.querySelectorAll("[data-marvel-poster]")];
+  cards.forEach((card) => {
+    if (card.dataset.posterUrl) setMarvelPoster(card, card.dataset.posterUrl);
+  });
+  if (!("IntersectionObserver" in window)) {
+    MARVEL_POSTER_QUEUE.push(...cards.filter((card) => !card.dataset.posterUrl));
+    pumpMarvelPosterQueue();
+    return;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      MARVEL_POSTER_QUEUE.push(entry.target);
+    }
+    pumpMarvelPosterQueue();
+  }, { rootMargin: "640px 0px" });
+  cards.filter((card) => !card.dataset.posterUrl).forEach((card) => observer.observe(card));
+}
+
+async function openMarvelTimelineTitle(poster) {
+  if (!poster || poster.dataset.opening === "true") return;
+  const title = (poster.dataset.title || "").split(" · ")[0].trim();
+  const kind = poster.dataset.kind || "show";
+  const normalizedTitle = normalizeMarvelTimelineTitle(title);
+  const libraryItem = state.items.find((item) => normalizeMarvelTimelineTitle(item.title) === normalizedTitle);
+  if (libraryItem) {
+    openDetailPage(libraryItem.id);
+    return;
+  }
+
+  poster.dataset.opening = "true";
+  poster.setAttribute("aria-busy", "true");
+  try {
+    const params = new URLSearchParams({ q: title, type: kind, page: "1" });
+    const data = await api(`/api/search/online?${params.toString()}`);
+    const result = (data.results || []).find((item) => normalizeMarvelTimelineTitle(item.title) === normalizedTitle)
+      || (data.results || []).find((item) => {
+        const candidate = normalizeMarvelTimelineTitle(item.title);
+        return candidate.length > 5 && (candidate.startsWith(normalizedTitle) || normalizedTitle.startsWith(candidate));
+      });
+    if (result) openExploreTitlePage(result);
+    else showToast(`Could not find details for ${title}.`);
+  } catch {
+    showToast(`Could not load details for ${title}.`);
+  } finally {
+    poster.dataset.opening = "false";
+    poster.removeAttribute("aria-busy");
+  }
+}
+
+function renderMarvelTelevisionTimeline(container) {
+  const byYear = new Map();
+  for (const period of MARVEL_TV_TIMELINE) {
+    for (const entry of period.entries) {
+      const year = entry[0];
+      if (!byYear.has(year)) byYear.set(year, []);
+      byYear.get(year).push(entry);
+    }
+  }
+  const timeline = [...byYear.entries()].sort((a, b) => a[0] - b[0]);
+  container.className = "marvel-tv-history";
+  container.innerHTML = `
+    <button type="button" class="marvel-tv-back" data-close-marvel-tv>‹ Back</button>
+    <header class="marvel-tv-history-heading"><h1>Marvel Television &amp; Animation</h1><p>${timeline.reduce((count, [, entries]) => count + entries.length, 0)} movies and series in release-year order, focused on the MCU, X-Men, Marvel streaming, Netflix, and Disney+.</p></header>
+    <div class="marvel-tv-timeline">${timeline.map(([year, entries]) => `
+      <section class="marvel-tv-era"><h2>${year}</h2><div class="marvel-tv-poster-grid">${entries.map(([, title, format, continuity]) => {
+        const normalized = normalizeMarvelTimelineTitle(title);
+        const libraryItem = state.items.find((item) => normalizeMarvelTimelineTitle(item.title) === normalized);
+        const kind = /movie|film/i.test(format) ? "movie" : "show";
+        return `<article class="marvel-tv-poster-card"><button type="button" class="marvel-tv-poster" data-marvel-poster data-title="${esc(title)}" data-kind="${kind}" aria-label="Open ${esc(title)} details"${libraryItem?.poster_url ? ` data-poster-url="${esc(libraryItem.poster_url)}"` : ""}><span class="marvel-tv-poster-fallback"><span>${year}</span><strong>${esc(title.split(" · ")[0])}</strong><small>${esc(format)}</small></span></button><div class="marvel-tv-poster-copy"><strong>${esc(title)}</strong><span>${esc(format)}</span><small>${esc(continuity)}</small></div></article>`;
+      }).join("")}</div></section>
+    `).join("")}</div>
+    <a class="marvel-tv-source" href="https://en.wikipedia.org/wiki/Marvel_Television" target="_blank" rel="noopener noreferrer">Marvel Television production history ↗</a>
+    <a class="marvel-tv-source" href="https://en.wikipedia.org/wiki/Marvel_Animation#Production_library" target="_blank" rel="noopener noreferrer">Marvel Animation production library ↗</a>`;
+  observeMarvelTimelinePosters(container);
+}
+
+function renderFranchises(container) {
+  container.className = "franchise-rows";
+  if (state.marvelTvOpen) {
+    renderMarvelTelevisionTimeline(container);
+    return;
+  }
+  container.innerHTML = `<button type="button" class="marvel-television-card" data-open-marvel-tv aria-label="Open Marvel Television and animation timeline"><img class="marvel-television-logo" src="/marvel-television-logo.svg" alt="Marvel Television" /></button>`;
+}
+
 function resetLibraryFilters() {
   state.rowFilter = null;
   state.providerFilter = "all";
@@ -977,6 +1262,11 @@ function renderLibrary() {
   const container = $("#library-container");
   const controls = $("#controls-bar");
   const backBtn = $("#btn-home-back");
+  if (state.tab === "franchises") {
+    controls?.classList.add("hidden");
+    renderFranchises(container);
+    return;
+  }
   const tabQ = (state.tabQueries[state.tab] || "").trim();
   const defaultFilters = state.verdictFilter === "all" && state.genreFilter === "all" && state.providerFilter === "all" && state.statusFilter === "not_watchlist" && !state.rowFilter;
   const rowsMode = state.homeView && !tabQ && defaultFilters;
@@ -1110,7 +1400,7 @@ function onlineResultHtml(r, idx) {
   const episodeCount = r.total_episodes > 1 ? ` · ${r.total_episodes} eps` : "";
   const meta = [category, r.year].filter(Boolean).join(" · ") + episodeCount;
   const poster = r.poster_url
-    ? `<img class="poster-card-img" src="${esc(r.poster_url)}" alt="" data-poster-title="${esc(r.title)}" data-poster-category="${esc(category)}" data-poster-year="${esc(r.year || "")}" loading="lazy" decoding="async" />`
+    ? `<img class="poster-card-img" src="${esc(posterUrlForSize(r.poster_url))}" alt="" data-poster-title="${esc(r.title)}" data-poster-category="${esc(category)}" data-poster-year="${esc(r.year || "")}" loading="lazy" decoding="async" />`
     : `<div class="poster-card-fallback" aria-hidden="true"><span class="poster-fallback-cat">${esc(category)}</span><span class="poster-fallback-title">${esc(r.title)}</span><span class="poster-fallback-year">${esc(r.year || "")}</span></div>`;
   const opener = dup
     ? `data-open="${dup.id}" role="link" tabindex="0" aria-label="Open ${esc(r.title)}"`
@@ -1588,7 +1878,7 @@ function renderDetailPage(id) {
           <div class="detail-cols">
       <div class="detail-main-col">
         <div class="detail-head">
-          ${item.poster_url ? `<img class="detail-poster" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
+          ${item.poster_url ? `<img class="detail-poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
           <div class="detail-hero-info">
             <div class="detail-meta" id="detail-meta-line">
               <span>${esc(CATEGORY_LABELS[item.category])}</span>
@@ -1649,6 +1939,7 @@ function renderDetailPage(id) {
       }
     };
   }
+  loadDetailBackdrop(item);
   loadDetailExtras(item);
 
   let selectedVerdict = item.verdict;
@@ -2701,10 +2992,10 @@ function renderExplorePreview() {
   const region = regionNames[extras.provider_region] || extras.provider_region || "";
   const providers = extras.providers || [];
   const poster = item.poster_url
-    ? `<img class="detail-poster" src="${esc(item.poster_url)}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />`
+    ? `<img class="detail-poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />`
     : `<div class="detail-poster"></div>`;
   const backdrop = extras.backdrop_url
-    ? `<img class="detail-hero-backdrop" src="${esc(extras.backdrop_url)}" alt="" aria-hidden="true" loading="lazy" />`
+    ? `<img class="detail-hero-backdrop" src="${esc(extras.backdrop_url)}" alt="" aria-hidden="true" fetchpriority="high" decoding="async" />`
     : "";
   const runtimeText = formatRuntime(extras.runtime);
   const meta = [
@@ -2895,6 +3186,16 @@ async function openExploreTitlePage(entry, { fromRoute = false } = {}) {
   renderExplorePreview();
   window.scrollTo(0, 0);
 
+  const backdropParams = new URLSearchParams({
+    source: item.external_source || "",
+    id: item.external_id || "",
+    title: item.title || "",
+    category: item.category || "",
+  });
+  api(`/api/explore/backdrop?${backdropParams.toString()}`)
+    .then((data) => applyTitleBackdrop(data.backdrop_url, "explore", item.external_id))
+    .catch(() => {});
+
   const params = new URLSearchParams({
     source: item.external_source || "",
     id: item.external_id || "",
@@ -2933,7 +3234,7 @@ function closeExplorePreview() {
     return;
   }
   if (window.location.pathname.startsWith("/explore/")) {
-    history.replaceState({ movieListTab: returnTab }, "", "/");
+    history.replaceState({ movieListTab: returnTab }, "", TAB_ROUTES[returnTab] || "/explore");
   }
   switchTabImpl(returnTab, { updateRoute: false });
   if (trigger?.isConnected) trigger.focus();
@@ -2944,7 +3245,7 @@ function externalPosterCardHtml(r, idx, attrPrefix) {
   const category = CATEGORY_LABELS[r.category] || "Title";
   const meta = [category, r.year].filter(Boolean).join(" · ");
   const poster = r.poster_url
-    ? `<img class="poster-card-img" src="${esc(r.poster_url)}" alt="" data-poster-title="${esc(r.title)}" data-poster-category="${esc(category)}" data-poster-year="${esc(r.year || "")}" loading="lazy" decoding="async" />`
+    ? `<img class="poster-card-img" src="${esc(posterUrlForSize(r.poster_url))}" alt="" data-poster-title="${esc(r.title)}" data-poster-category="${esc(category)}" data-poster-year="${esc(r.year || "")}" loading="lazy" decoding="async" />`
     : `<div class="poster-card-fallback" aria-hidden="true"><span class="poster-fallback-cat">${esc(category)}</span><span class="poster-fallback-title">${esc(r.title)}</span><span class="poster-fallback-year">${esc(r.year || "")}</span></div>`;
   const previewAttr = attrPrefix === "data-add-credit" ? "data-preview-credit" : "data-preview-rec";
   const opener = dup
@@ -2968,6 +3269,44 @@ function externalPosterCardHtml(r, idx, attrPrefix) {
   `;
 }
 
+function applyTitleBackdrop(backdropUrl, pageType, pageId) {
+  if (!backdropUrl) return;
+  if (pageType === "detail" && (state.page !== "detail" || state.detailId !== pageId)) return;
+  if (pageType === "explore" && (state.page !== "explore-detail" || String(state.previewItem?.external_id) !== String(pageId))) return;
+  const hero = document.querySelector(pageType === "detail" ? "#detail-hero" : "#explore-hero");
+  const heroMedia = hero?.querySelector(".detail-hero-media");
+  const detailBody = $("#detail-page-body");
+  const safeUrl = safeExternalHref(backdropUrl);
+  if (!hero || !heroMedia || !detailBody || !safeUrl) return;
+  hero.style.setProperty("--detail-glow-image", `url("${safeUrl}")`);
+  detailBody.style.setProperty("--detail-backdrop-image", `url("${safeUrl}")`);
+  let backdrop = heroMedia.querySelector(".detail-hero-backdrop");
+  if (!backdrop) {
+    backdrop = document.createElement("img");
+    backdrop.className = "detail-hero-backdrop";
+    backdrop.alt = "";
+    backdrop.setAttribute("aria-hidden", "true");
+    heroMedia.prepend(backdrop);
+  }
+  if (backdrop.src !== safeUrl) {
+    backdrop.loading = "eager";
+    backdrop.fetchPriority = "high";
+    backdrop.decoding = "async";
+    backdrop.src = safeUrl;
+  }
+}
+
+function loadDetailBackdrop(item) {
+  const cached = state.extrasCache.get(item.id)?.backdrop_url;
+  if (cached) {
+    applyTitleBackdrop(cached, "detail", item.id);
+    return;
+  }
+  api(`/api/items/${item.id}/backdrop`)
+    .then((data) => applyTitleBackdrop(data.backdrop_url, "detail", item.id))
+    .catch(() => {});
+}
+
 async function loadDetailExtras(item) {
   let extras = state.extrasCache.get(item.id);
   if (!extras) {
@@ -2981,23 +3320,7 @@ async function loadDetailExtras(item) {
   if (state.page !== "detail" || state.detailId !== item.id) return;
 
   const metaLine = $("#detail-meta-line");
-  const heroMedia = $(".detail-hero-media");
-  if (heroMedia && extras.backdrop_url) {
-    const hero = $("#detail-hero");
-    const detailBody = $("#detail-page-body");
-    const glowImage = safeExternalHref(extras.backdrop_url);
-    if (hero && glowImage) hero.style.setProperty("--detail-glow-image", `url("${glowImage}")`);
-    if (detailBody && glowImage) detailBody.style.setProperty("--detail-backdrop-image", `url("${glowImage}")`);
-    let backdrop = heroMedia.querySelector(".detail-hero-backdrop");
-    if (!backdrop) {
-      backdrop = document.createElement("img");
-      backdrop.className = "detail-hero-backdrop";
-      backdrop.alt = "";
-      backdrop.setAttribute("aria-hidden", "true");
-      heroMedia.prepend(backdrop);
-    }
-    backdrop.src = extras.backdrop_url;
-  }
+  applyTitleBackdrop(extras.backdrop_url, "detail", item.id);
   if (metaLine) {
     const extraMeta = [];
     const runtimeText = formatRuntime(extras.runtime);
@@ -3255,7 +3578,10 @@ function initEvents() {
 
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchTabImpl(btn.dataset.tab));
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      switchTabImpl(btn.dataset.tab);
+    });
   });
   const libSearchBtn = $("#btn-library-search");
   if (libSearchBtn) libSearchBtn.addEventListener("click", () => switchTabImpl("search"));
@@ -3267,6 +3593,29 @@ function initEvents() {
       document.querySelectorAll(".poster-menu:not(.hidden)").forEach((menu) => {
         if (!menu.contains(e.target)) menu.classList.add("hidden");
       });
+    }
+    if (e.target.closest("[data-open-marvel-tv]")) {
+      history.pushState({ movieListTab: "franchises", movieListMarvelTv: true }, "", "/franchises/marvel-television");
+      state.marvelTvOpen = true;
+      renderLibrary();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (e.target.closest("[data-close-marvel-tv]")) {
+      if (history.state?.movieListMarvelTv && isMarvelTelevisionRoute()) {
+        history.back();
+        return;
+      }
+      history.replaceState({ movieListTab: "franchises" }, "", "/franchises");
+      state.marvelTvOpen = false;
+      renderLibrary();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const marvelPoster = e.target.closest("[data-marvel-poster]");
+    if (marvelPoster) {
+      e.preventDefault();
+      return openMarvelTimelineTitle(marvelPoster);
     }
     const seeAll = e.target.closest("[data-seeall]");
     if (seeAll) {
@@ -3870,7 +4219,9 @@ initEvents();
 const initialExploreItem = getExploreRoute();
 const initialPersonId = getPersonRouteId();
 const initialDetailId = getDetailRouteId();
-if (initialExploreItem) {
+if (isMarvelTelevisionRoute()) {
+  syncPageFromLocation();
+} else if (initialExploreItem) {
   openExploreTitlePage(initialExploreItem, { fromRoute: true });
 } else if (initialPersonId) {
   openPersonPage(initialPersonId, { fromRoute: true });
