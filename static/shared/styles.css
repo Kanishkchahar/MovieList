@@ -10250,16 +10250,77 @@ body.detail-route .detail-head {
 
 /* Denser Explore results with filters that stay readable at every width. */
 .explore-filter-row { flex-wrap: wrap; }
-.explore-meta-filters { justify-content: flex-end; }
+.explore-filter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 18px;
+}
+.search-panel .explore-filter-row .search-type-pills {
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.search-panel .explore-filter-row .search-type-pills::-webkit-scrollbar { display: none; }
+.explore-meta-filters {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.2fr) minmax(140px, 1.2fr) minmax(120px, 0.9fr) minmax(130px, 1fr);
+  gap: 8px;
+  width: min(100%, 620px);
+  justify-content: end;
+}
 .explore-meta-filters .select-shell {
-  flex: 0 1 clamp(132px, 12vw, 168px);
-  width: auto;
+  width: 100%;
+  flex: none;
   min-width: 0;
 }
 .explore-meta-filters select {
-  overflow: hidden;
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  padding-inline: 12px 32px;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background-color: #101012;
+  color: #e5e3e9;
+  font-size: 12px;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.explore-meta-filters select:hover,
+.explore-meta-filters select:focus-visible {
+  border-color: rgba(168, 85, 247, 0.56);
+  background-color: #141218;
+  outline: none;
+}
+.search-panel .explore-filter-row .search-type-pills .pill { flex: 0 0 auto; }
+.explore-filter-row .search-type-pills .pill {
+  min-height: 38px;
+  padding-inline: 12px;
+  font-size: 12px;
+}
+.explore-filter-row .search-type-pills .pill.active {
+  border-color: rgba(168, 85, 247, 0.36);
+  background: rgba(133, 0, 255, 0.14);
+}
+.explore-meta-filters .select-shell select {
+  min-width: 0;
+}
+.explore-meta-filters .select-shell {
+  box-sizing: border-box;
+}
+@media (max-width: 1100px) {
+  .explore-filter-row { grid-template-columns: minmax(0, 1fr); }
+  .explore-meta-filters { width: 100%; max-width: none; }
+}
+@media (max-width: 700px) {
+  .explore-meta-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .explore-filter-row { gap: 8px; }
+  .explore-filter-row .search-type-pills { gap: 3px; }
+  .explore-filter-row .search-type-pills .pill { padding-inline: 9px; font-size: 11px; }
+  .explore-meta-filters { gap: 6px; }
 }
 .search-view #online-search-results.poster-row {
   display: grid;
