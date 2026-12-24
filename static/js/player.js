@@ -284,6 +284,15 @@ function reloadWatchFrame() {
   showToast("Reloading stream…");
 }
 
+function openWatchExternal() {
+  const item = getWatchItem();
+  if (!item || !watchState.embedId) return;
+  const quality = ($("#watch-quality-select") && $("#watch-quality-select").value) || "1080p";
+  const resumeTime = watchState.externalItem ? 0 : watchState.lastSavedTime;
+  const url = buildWatchUrl(item, watchState.embedId, watchState.season, watchState.episode, quality, resumeTime);
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function getWatchItem() {
   if (watchState.itemId) {
     return state.items.find((i) => i.id === watchState.itemId) || null;

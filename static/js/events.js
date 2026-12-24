@@ -540,6 +540,7 @@ function initEvents() {
     setPlayerLoading("#watch-loading-overlay", false);
   });
   $("#btn-watch-fallback").onclick = tryFallbackSource;
+  $("#btn-watch-open").onclick = openWatchExternal;
   $("#watch-source-select").onchange = (e) => {
     setWatchSource(e.target.value);
   };
