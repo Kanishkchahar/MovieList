@@ -10274,17 +10274,22 @@ body.detail-route .detail-head {
   width: 100%;
   flex: none;
   min-width: 0;
+  align-items: stretch;
 }
 .explore-meta-filters select {
+  display: block;
   width: 100%;
   height: 40px;
   min-height: 40px;
-  padding-inline: 12px 32px;
+  box-sizing: border-box;
+  padding: 0 32px 0 12px;
   border-color: rgba(255, 255, 255, 0.1);
   border-radius: 10px;
   background-color: #101012;
   color: #e5e3e9;
   font-size: 12px;
+  line-height: 38px;
+  text-align: left;
   text-overflow: ellipsis;
 }
 .explore-meta-filters select:hover,
