@@ -578,13 +578,13 @@ body.detail-route .detail-hero-media { mask-image: linear-gradient(black 68%,tra
   background: rgb(8 7 13 / 65%); backdrop-filter: blur(4px);
 }
 #watch-modal .trailer-modal-card, #trailer-modal .trailer-modal-card {
-  position: relative; inset: auto; margin: auto; width: min(960px, 88vw);
-  height: min(calc(min(960px, 88vw) * .5625 + 70px), 80dvh);
-  max-height: 80dvh; border: 1px solid #45404e; border-radius: 18px;
+  position: relative; inset: auto; margin: auto; width: min(1360px, 94vw);
+  height: min(calc(min(1360px, 94vw) * .5625 + 70px), 92dvh);
+  max-height: 92dvh; border: 1px solid #45404e; border-radius: 18px;
   background: #100e17; box-shadow: 0 24px 80px #0008; overflow: hidden;
 }
 #watch-modal .trailer-modal-card.is-theater, #trailer-modal .trailer-modal-card.is-theater {
-  width: min(1440px, 95vw); height: 90dvh; max-height: 90dvh;
+  width: min(1680px, 98vw); height: 95dvh; max-height: 95dvh;
 }
 .trailer-window-bar { display: flex; align-items: center; justify-content: space-between; padding: 12px 64px 12px 16px; color: white; }
 #watch-modal #btn-watch-fullscreen, #trailer-modal #btn-trailer-fullscreen { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; height: 36px; }

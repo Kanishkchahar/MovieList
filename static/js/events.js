@@ -517,9 +517,6 @@ function initEvents() {
     clearTimeout(trailerState.loadTimer);
     setPlayerLoading("#trailer-loading-overlay", false);
   });
-  $("#trailer-modal").addEventListener("click", (e) => {
-    if (e.target === $("#trailer-modal")) closeTrailerModal();
-  });
 
   $("#close-watch-modal").onclick = closeWatchModal;
   $("#btn-watch-reload").onclick = reloadWatchFrame;
@@ -550,9 +547,6 @@ function initEvents() {
   $("#close-watch-episode-panel").onclick = () => toggleWatchEpisodePanel(false);
   $("#btn-watch-theater").onclick = toggleWatchTheater;
   $("#btn-watch-fullscreen").onclick = toggleWatchFullscreen;
-  $("#watch-modal").addEventListener("click", (e) => {
-    if (e.target === $("#watch-modal")) closeWatchModal();
-  });
   $("#btn-watch-prev-ep").onclick = () => stepWatchEpisode(-1);
   $("#btn-watch-next-ep").onclick = () => stepWatchEpisode(1);
   $("#watch-season-select").onchange = (e) => {
