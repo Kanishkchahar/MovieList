@@ -10247,3 +10247,57 @@ body.detail-route .detail-head {
   .topbar-actions { margin-left: auto; }
   .topbar-inner .topbar-actions .btn { height: 28px; min-height: 28px; padding-inline: 9px; font-size: 11px; }
 }
+
+/* Denser Explore results with filters that stay readable at every width. */
+.explore-filter-row { flex-wrap: wrap; }
+.explore-meta-filters { justify-content: flex-end; }
+.explore-meta-filters .select-shell {
+  flex: 0 1 clamp(132px, 12vw, 168px);
+  width: auto;
+  min-width: 0;
+}
+.explore-meta-filters select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-view #online-search-results.poster-row {
+  display: grid;
+  align-items: start;
+  gap: 16px 12px;
+}
+.search-view #online-search-results .online-poster-card { min-width: 0; padding: 8px; }
+.search-view #online-search-results .online-poster-card .poster-card-art {
+  aspect-ratio: 0.72;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #1b1920, #101012 60%, #17131d);
+}
+.search-view #online-search-results .online-poster-card .poster-card-img { background: #141318; }
+.search-view #online-search-results .poster-card-title { font-size: 13px; line-height: 1.3; }
+.search-view #online-search-results .online-actions { gap: 6px; }
+.search-view #online-search-results .online-actions .btn { padding-inline: 8px; font-size: 11px; }
+@media (min-width: 1800px) {
+  .search-view #online-search-results.poster-row { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
+@media (min-width: 1500px) and (max-width: 1799px) {
+  .search-view #online-search-results.poster-row { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@media (min-width: 1100px) and (max-width: 1499px) {
+  .search-view #online-search-results.poster-row { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (min-width: 901px) and (max-width: 1099px) {
+  .search-view #online-search-results.poster-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (min-width: 601px) and (max-width: 900px) {
+  .search-view #online-search-results.poster-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .explore-meta-filters { width: 100%; }
+}
+@media (max-width: 700px) {
+  .explore-meta-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .explore-meta-filters .select-shell { width: 100%; }
+}
+@media (max-width: 600px) {
+  .search-view #online-search-results.poster-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
+  .explore-meta-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

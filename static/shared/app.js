@@ -34,6 +34,8 @@ const state = {
   onlineMetaLoading: new Set(),
   exploreCountry: "all",
   exploreLanguage: "all",
+  exploreYear: "all",
+  exploreSort: "popular",
   onlinePage: 0,
   onlineHasMore: false,
   onlineLoadingMore: false,
@@ -1429,12 +1431,17 @@ function onlineResultHtml(r, idx) {
 function renderOnlineResults(emptyMessage = "No online results found. Try another title or category.") {
   const container = $("#online-search-results");
   container.removeAttribute("aria-busy");
+  refreshExploreYearOptions();
   const visible = state.onlineResults.map((item, index) => ({ item, index })).filter(({ item }) => {
     const meta = state.onlineMeta.get(onlineResultKey(item)) || {};
     const countryMatch = state.exploreCountry === "all" || (meta.country || "").split(", ").includes(state.exploreCountry);
     const languageMatch = state.exploreLanguage === "all" || meta.language === state.exploreLanguage;
-    return countryMatch && languageMatch;
+    const yearMatch = state.exploreYear === "all" || String(item.year || "") === state.exploreYear;
+    return countryMatch && languageMatch && yearMatch;
   });
+  if (state.exploreSort === "title") visible.sort((a, b) => a.item.title.localeCompare(b.item.title));
+  if (state.exploreSort === "year_desc") visible.sort((a, b) => (b.item.year || 0) - (a.item.year || 0) || a.item.title.localeCompare(b.item.title));
+  if (state.exploreSort === "year_asc") visible.sort((a, b) => (a.item.year || 9999) - (b.item.year || 9999) || a.item.title.localeCompare(b.item.title));
   refreshExploreMetadata();
   if (visible.length === 0) {
     container.innerHTML = state.onlineResults.length
@@ -1445,6 +1452,15 @@ function renderOnlineResults(emptyMessage = "No online results found. Try anothe
   }
   container.innerHTML = visible.map(({ item, index }) => onlineResultHtml(item, index)).join("");
   updateOnlinePagination();
+}
+
+function refreshExploreYearOptions() {
+  const select = $("#explore-year-filter");
+  if (!select) return;
+  const years = [...new Set(state.onlineResults.map((item) => item.year).filter(Boolean).map(String))].sort((a, b) => Number(b) - Number(a));
+  select.innerHTML = '<option value="all">All Years</option>' + years.map((year) => `<option value="${esc(year)}">${esc(year)}</option>`).join("");
+  select.value = years.includes(state.exploreYear) ? state.exploreYear : "all";
+  state.exploreYear = select.value;
 }
 
 async function refreshExploreMetadata() {
@@ -3907,6 +3923,14 @@ function initEvents() {
   });
   $("#explore-language-filter").addEventListener("change", (event) => {
     state.exploreLanguage = event.target.value;
+    renderOnlineResults();
+  });
+  $("#explore-year-filter").addEventListener("change", (event) => {
+    state.exploreYear = event.target.value;
+    renderOnlineResults();
+  });
+  $("#explore-sort-filter").addEventListener("change", (event) => {
+    state.exploreSort = event.target.value;
     renderOnlineResults();
   });
   $("#recent-searches").addEventListener("click", (event) => {

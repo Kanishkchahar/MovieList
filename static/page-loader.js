@@ -19,7 +19,7 @@
       document.body.classList.remove("page-loading");
 
       const app = document.createElement("script");
-      app.src = "/shared/app.js?v=86";
+      app.src = "/shared/app.js?v=87";
       app.async = false;
       app.onerror = showLoadError;
       document.body.append(app);
