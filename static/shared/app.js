@@ -3182,6 +3182,7 @@ function renderExplorePreview() {
             <div class="detail-hero-info">
               <div class="detail-meta" id="detail-meta-line">${meta}</div>
               <h1 class="detail-title">${esc(item.title)}</h1>
+              ${item.overview ? `<p class="detail-hero-summary">${esc(item.overview)}</p>` : ""}
               <div class="detail-info-grid${infoHtml ? "" : " hidden"}" id="detail-info-grid">${infoHtml}</div>
             </div>
           </div>

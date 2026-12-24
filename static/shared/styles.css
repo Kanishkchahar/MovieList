@@ -10387,6 +10387,7 @@ body.detail-route .detail-head {
   align-items: center;
   padding: clamp(18px, 2vw, 26px);
 }
+body.detail-route .explore-preview-content .detail-side { margin-top: 0; }
 body.detail-route .detail-head .detail-poster {
   -webkit-mask-image: none;
   mask-image: none;
