@@ -8384,11 +8384,10 @@ body.detail-route .main-content {
 .search-input-wrap input:focus,
 .search-input-shell input:focus { border-color: rgba(124, 47, 247, 0.55); background: rgba(255, 255, 255, 0.05); }
 .search-panel .search-type-pills {
-  order: 1;
   display: flex;
   flex-wrap: wrap;
   align-self: flex-start;
-  gap: 2px;
+  gap: 6px;
   max-width: 100%;
   margin: 0;
   padding: 0;
@@ -8396,18 +8395,69 @@ body.detail-route .main-content {
   background: transparent;
   box-shadow: none;
 }
-.search-type-pills .pill {
-  min-height: 0;
-  padding: 6px 10px;
+.explore-filter-row {
+  order: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: transparent;
-  color: #a1a1aa;
-  font-size: 13px;
-  font-weight: 500;
 }
-.search-type-pills .pill:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
-.search-type-pills .pill.active { color: #fff; background: rgba(255, 255, 255, 0.1); }
+.search-panel .explore-filter-row .search-type-pills { order: 0; }
+.explore-meta-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.explore-meta-filters .select-shell { width: 168px; min-width: 168px; }
+.explore-meta-filters select {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 34px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  color: #d4d4dc;
+  font-size: 12px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.explore-meta-filters select:hover,
+.explore-meta-filters select:focus-visible {
+  border-color: rgba(168, 85, 247, 0.55);
+  background-color: rgba(124, 47, 247, 0.08);
+  outline: none;
+}
+.search-type-pills .pill {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: #a7a7b1;
+  font-size: 13px;
+  font-weight: 550;
+}
+.search-type-pills .pill:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.045);
+}
+.search-type-pills .pill.active {
+  color: #f5eaff;
+  border-color: rgba(168, 85, 247, 0.32);
+  background: linear-gradient(135deg, rgba(124, 47, 247, 0.23), rgba(168, 85, 247, 0.12));
+  box-shadow: inset 0 0 0 1px rgba(168, 85, 247, 0.06);
+}
+.search-type-pills .pill:focus-visible {
+  outline: 2px solid rgba(196, 154, 255, 0.8);
+  outline-offset: 2px;
+}
 .search-panel .search-tip { order: 2; margin: 0; color: #7c7c86; font-size: 12px; }
 .search-panel .recent-searches { order: 3; margin: 2px 0 0; padding: 0; border: 0; background: transparent; }
 .search-section-kicker { display: none; }
@@ -9533,6 +9583,13 @@ textarea:focus {
 .search-view .section-header { margin-bottom: 10px; }
 .search-view .search-empty-state { min-height: 0; padding: 14px 16px; border-radius: 10px; }
 
+@media (max-width: 700px) {
+  .explore-filter-row { align-items: stretch; flex-direction: column; gap: 8px; padding: 8px; }
+  .search-panel .search-type-pills { width: 100%; }
+  .explore-meta-filters { width: 100%; }
+  .explore-meta-filters .select-shell { flex: 1 1 0; width: auto; min-width: 0; }
+}
+
 /* Motion, responsive layout, and focus */
 .cast-strip,
 .poster-row,
@@ -9954,6 +10011,48 @@ body.detail-route .detail-hero::before {
 .marvel-tv-poster:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .marvel-tv-poster[aria-busy="true"] { cursor: progress; }
 
+/* Use the viewport width for page content while keeping the existing top bar. */
+main.main-content,
+body.detail-route .main-content {
+  width: 100%;
+  max-width: none;
+  margin-inline: auto;
+  padding-inline: clamp(24px, 4vw, 104px);
+}
+body.detail-route .detail-cols {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: clamp(28px, 4vw, 72px);
+}
+body.detail-route .detail-main-col { max-width: none; }
+body.detail-route #detail-recs-section .poster-row {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+@media (max-width: 900px) {
+  main.main-content,
+  body.detail-route .main-content { padding-inline: 20px; }
+}
+@media (max-width: 600px) {
+  main.main-content,
+  body.detail-route .main-content { padding-inline: 14px; }
+}
+
+/* Streaming-style library content rails. */
+.home-rows { gap: 42px; padding-top: 0; }
+.home-rows-list { display: flex; flex-direction: column; gap: 38px; padding: 0 clamp(0px, 1vw, 18px) 30px; }
+.home-row-head { margin-bottom: 13px; }
+.home-row-title { font-size: clamp(19px, 2vw, 23px); letter-spacing: -0.035em; }
+.home-row-seeall { padding: 5px 10px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 999px; background: rgba(255, 255, 255, 0.035); color: #b9b6c2; font-size: 12px; }
+.home-row-seeall:hover { border-color: rgba(168, 85, 247, 0.4); background: rgba(124, 47, 247, 0.12); color: #fff; }
+.home-row .home-verdict-row { grid-auto-columns: clamp(190px, 15.5vw, 238px); gap: 12px; padding-bottom: 13px; scrollbar-width: none; }
+.home-row .home-verdict-row::-webkit-scrollbar { display: none; }
+.home-row .poster-card { border: 1px solid rgba(255, 255, 255, 0.045); background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.018)); }
+.home-row .poster-card:hover { border-color: rgba(168, 85, 247, 0.3); }
+@media (max-width: 760px) {
+  .home-rows { gap: 28px; }
+  .home-rows-list { gap: 28px; padding-inline: 0; }
+  .home-row .home-verdict-row { grid-auto-columns: minmax(150px, 42vw); }
+}
+
 /* Movie detail: blend the hero artwork into the page instead of cutting it off. */
 body.detail-route {
   background:
@@ -10066,4 +10165,85 @@ body.detail-route .detail-hero-scrim {
   background:
     linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0%, rgba(7, 7, 7, 0.06) 28%, rgba(7, 7, 7, 0.2) 58%, rgba(7, 7, 7, 0.52) 100%),
     linear-gradient(90deg, rgba(0, 0, 0, 0.2), transparent 58%);
+}
+
+/* Keep the trailer behind the content and blend the detail profile into it. */
+body.detail-route .detail-hero-trailer {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 177.78vh);
+  height: max(100%, 56.25vw);
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  animation: detail-trailer-fade-in 700ms ease 500ms forwards;
+}
+body.detail-route .detail-hero-scrim { z-index: 2; }
+body.detail-route .detail-hero-top-actions { z-index: 5; display: flex; gap: 8px; }
+body.detail-route .detail-hero[data-trailer-playing="true"] .detail-hero-play { display: none; }
+body.detail-route .detail-head {
+  width: min(100%, 960px);
+  padding: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  background: linear-gradient(130deg, rgba(15, 15, 18, 0.9), rgba(11, 11, 14, 0.76));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.34), inset 0 1px rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(22px) saturate(1.2);
+  -webkit-backdrop-filter: blur(22px) saturate(1.2);
+}
+.detail-hero-mute { min-width: 42px; font-size: 16px; }
+@media (max-width: 900px) {
+  body.detail-route .detail-head { width: 100%; padding: 16px; border-radius: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.detail-route .detail-hero-trailer { animation: none; opacity: 0.76; }
+}
+
+/* A slimmer glass navigation with a compact, swipeable phone layout. */
+.topbar {
+  height: 58px;
+  margin-top: 8px;
+}
+.topbar-inner {
+  min-height: 58px;
+  padding-inline: 12px !important;
+  gap: clamp(10px, 2vw, 28px);
+}
+.topbar-inner .brand-logo { height: 30px; }
+.topbar .tab-bar { gap: clamp(10px, 1.8vw, 24px); }
+.topbar-actions { gap: 7px; }
+.topbar-inner .topbar-actions .btn { height: 30px; min-height: 30px; padding-inline: 10px; }
+
+@media (max-width: 900px) {
+  .topbar {
+    width: calc(100% - 20px);
+    height: auto;
+    margin: 8px auto 0;
+  }
+  .topbar-inner {
+    min-height: 0;
+    height: auto;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 10px;
+    padding: 6px 10px !important;
+  }
+  .topbar-inner .brand-logo { height: 27px; }
+  .topbar .tab-bar {
+    order: 3;
+    justify-content: flex-start !important;
+    width: 100%;
+    gap: 4px;
+    overflow-x: auto !important;
+    padding: 2px 0 3px !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .topbar .tab-bar::-webkit-scrollbar { display: none; }
+  .topbar .tab-btn { flex: 0 0 auto; padding: 5px 9px; font-size: 11px; }
+  .topbar-actions { margin-left: auto; }
+  .topbar-inner .topbar-actions .btn { height: 28px; min-height: 28px; padding-inline: 9px; font-size: 11px; }
 }

@@ -30,6 +30,10 @@ const state = {
   libraryLoaded: false,
   stats: null,
   onlineResults: [],
+  onlineMeta: new Map(),
+  onlineMetaLoading: new Set(),
+  exploreCountry: "all",
+  exploreLanguage: "all",
   onlinePage: 0,
   onlineHasMore: false,
   onlineLoadingMore: false,
@@ -963,15 +967,15 @@ function renderHome(container) {
     `;
     return;
   }
-  container.innerHTML = rows.map((row) => `
+  container.innerHTML = `<div class="home-rows-list">${rows.map((row) => `
     <section class="home-row" data-row="${esc(row.key)}">
       <div class="home-row-head">
         <h2 class="home-row-title">${esc(row.title)}</h2>
         <button type="button" class="home-row-seeall" data-seeall="${esc(row.key)}">See all</button>
       </div>
-      <div class="poster-row${row.key === "recent" ? " single-row" : " home-verdict-row"}" role="list"${row.key === "recent" ? "" : ` tabindex="0" aria-label="${esc(row.title)} titles; scroll horizontally for more"`}>${row.items.map((item, idx) => rowCardHtml(item, idx)).join("")}</div>
+      <div class="poster-row home-verdict-row" role="list" tabindex="0" aria-label="${esc(row.title)} titles; scroll horizontally for more">${row.items.map((item, idx) => rowCardHtml(item, idx)).join("")}</div>
     </section>
-  `).join("");
+  `).join("")}</div>`;
 }
 
 const MARVEL_TV_TIMELINE = [
@@ -1425,13 +1429,64 @@ function onlineResultHtml(r, idx) {
 function renderOnlineResults(emptyMessage = "No online results found. Try another title or category.") {
   const container = $("#online-search-results");
   container.removeAttribute("aria-busy");
-  if (state.onlineResults.length === 0) {
-    container.innerHTML = '<div class="search-empty-state"><strong>' + esc(emptyMessage) + "</strong></div>";
+  const visible = state.onlineResults.map((item, index) => ({ item, index })).filter(({ item }) => {
+    const meta = state.onlineMeta.get(onlineResultKey(item)) || {};
+    const countryMatch = state.exploreCountry === "all" || (meta.country || "").split(", ").includes(state.exploreCountry);
+    const languageMatch = state.exploreLanguage === "all" || meta.language === state.exploreLanguage;
+    return countryMatch && languageMatch;
+  });
+  refreshExploreMetadata();
+  if (visible.length === 0) {
+    container.innerHTML = state.onlineResults.length
+      ? '<div class="search-empty-state"><strong>No titles match these filters</strong><span>Try another country or language.</span></div>'
+      : '<div class="search-empty-state"><strong>' + esc(emptyMessage) + "</strong></div>";
     updateOnlinePagination();
     return;
   }
-  container.innerHTML = state.onlineResults.map(onlineResultHtml).join("");
+  container.innerHTML = visible.map(({ item, index }) => onlineResultHtml(item, index)).join("");
   updateOnlinePagination();
+}
+
+async function refreshExploreMetadata() {
+  const items = state.onlineResults.filter((item) => {
+    const key = onlineResultKey(item);
+    if (state.onlineMeta.has(key) || state.onlineMetaLoading.has(key)) return false;
+    state.onlineMetaLoading.add(key);
+    return true;
+  });
+  if (!items.length) return;
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(5, items.length) }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor++];
+      const key = onlineResultKey(item);
+      try {
+        const params = new URLSearchParams({ source: item.external_source, id: item.external_id, title: item.title, category: item.category });
+        const meta = await api("/api/explore/extras?" + params.toString());
+        state.onlineMeta.set(key, { country: meta.country || "", language: meta.language || "" });
+      } catch (_) {
+        state.onlineMeta.set(key, {});
+      } finally {
+        state.onlineMetaLoading.delete(key);
+      }
+    }
+  });
+  await Promise.all(workers);
+  const countries = new Set();
+  const languages = new Set();
+  for (const meta of state.onlineMeta.values()) {
+    (meta.country || "").split(", ").filter(Boolean).forEach((value) => countries.add(value));
+    if (meta.language) languages.add(meta.language);
+  }
+  const countrySelect = $("#explore-country-filter");
+  const languageSelect = $("#explore-language-filter");
+  countrySelect.innerHTML = '<option value="all">All Countries</option>' + [...countries].sort().map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  languageSelect.innerHTML = '<option value="all">All Languages</option>' + [...languages].sort().map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  countrySelect.value = countries.has(state.exploreCountry) ? state.exploreCountry : "all";
+  languageSelect.value = languages.has(state.exploreLanguage) ? state.exploreLanguage : "all";
+  state.exploreCountry = countrySelect.value;
+  state.exploreLanguage = languageSelect.value;
+  renderOnlineResults();
 }
 
 function appendOnlineResults(results, startIndex, emptyMessage) {
@@ -1441,10 +1496,7 @@ function appendOnlineResults(results, startIndex, emptyMessage) {
     renderOnlineResults(emptyMessage);
     return;
   }
-  if (results.length) {
-    container.insertAdjacentHTML("beforeend", results.map((item, offset) => onlineResultHtml(item, startIndex + offset)).join(""));
-  }
-  updateOnlinePagination();
+  renderOnlineResults(emptyMessage);
 }
 
 function noResultsMessage(hasTmdbKey, type, isTrending = false) {
@@ -1871,6 +1923,7 @@ function renderDetailPage(id) {
         <div class="detail-hero-scrim" aria-hidden="true"></div>
         <button type="button" class="detail-hero-play" id="btn-hero-play" aria-label="Play trailer for ${esc(item.title)}" title="Play trailer">▶</button>
         <div class="detail-hero-top-actions">
+          <button type="button" class="detail-hero-chip detail-hero-mute hidden" id="btn-hero-mute" aria-label="Unmute trailer" aria-pressed="true" title="Unmute trailer">◖</button>
           <button type="button" class="detail-hero-chip" id="btn-hero-share" title="Copy link to this title">Share</button>
         </div>
       </div>
@@ -2077,7 +2130,9 @@ const CINELITE_ORIGIN = "https://embed.cinelite.st";
 const CINELITE_ACCENT = "a020f0";
 const VIDEASY_ORIGIN = "https://player.videasy.org";
 const VIDEASY_ACCENT = "a020f0";
-const WATCH_SOURCES = { cinelite: "CineLite", videasy: "Videasy" };
+const VIDY_ORIGIN = "https://vidy.st";
+const VIDY_ACCENT = "8500FF";
+const WATCH_SOURCES = { cinelite: "CineLite", videasy: "Videasy", vidy: "Vidy" };
 
 const watchState = {
   itemId: null,
@@ -2203,10 +2258,31 @@ function buildVideasyUrl(item, embedId, season, episode, resumeTime = 0) {
   return `${VIDEASY_ORIGIN}${getWatchPath(item, embedId, season, episode)}?${params.toString()}`;
 }
 
+function buildVidyUrl(item, embedId, season, episode, resumeTime = 0) {
+  const isAnime = item.category === "anime_show" || item.category === "anime_movie";
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const path = isAnime
+    ? `/anime/${encodeURIComponent(embedId)}/${isShow ? episode : 1}`
+    : getWatchPath(item, embedId, season, episode);
+  const params = new URLSearchParams({ color: VIDY_ACCENT, autoplay: "true" });
+  if (resumeTime > 5) params.set("progress", String(Math.floor(resumeTime)));
+  if (isShow) {
+    params.set("nextEpisode", "true");
+    params.set("episodeSelector", "true");
+    params.set("autoplayNextEpisode", "true");
+  }
+  return `${VIDY_ORIGIN}${path}?${params.toString()}`;
+}
+
 function buildWatchUrl(item, embedId, season, episode, quality, resumeTime = 0) {
-  return watchState.source === "videasy"
-    ? buildVideasyUrl(item, embedId, season, episode, resumeTime)
-    : buildCineliteUrl(item, embedId, season, episode, quality, resumeTime);
+  if (watchState.source === "vidy") return buildVidyUrl(item, embedId, season, episode, resumeTime);
+  if (watchState.source === "videasy") return buildVideasyUrl(item, embedId, season, episode, resumeTime);
+  return buildCineliteUrl(item, embedId, season, episode, quality, resumeTime);
+}
+
+function syncWatchSourceControls() {
+  const qualityShell = $("#watch-quality-shell");
+  if (qualityShell) qualityShell.classList.toggle("hidden", watchState.source !== "cinelite");
 }
 
 function populateWatchEpisodeSelects() {
@@ -2321,6 +2397,7 @@ function setWatchSource(source, { reload = true } = {}) {
   localStorage.setItem("cinelite_source", next);
   const select = $("#watch-source-select");
   if (select) select.value = next;
+  syncWatchSourceControls();
   if (!reload || !watchState.embedId) return;
   const resumeTime = watchState.externalItem ? 0 : watchState.lastSavedTime;
   loadWatchFrame(resumeTime);
@@ -2562,6 +2639,7 @@ async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = n
   $("#watch-quality-select").value = savedQuality;
   watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
+  syncWatchSourceControls();
   $("#watch-episode-nav").classList.toggle("hidden", !isShow);
   $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
   $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
@@ -2649,6 +2727,7 @@ async function openWatchForExternal(entry, providedExtras = null) {
   $("#watch-quality-select").value = savedQuality;
   watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
+  syncWatchSourceControls();
   $("#watch-episode-nav").classList.toggle("hidden", !isShow);
   $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
   $("#btn-watch-episodes").classList.toggle("hidden", !isShow);
@@ -3042,6 +3121,7 @@ function renderExplorePreview() {
           <div class="detail-hero-scrim" aria-hidden="true"></div>
           <button type="button" class="detail-hero-play" id="btn-preview-play" aria-label="Play trailer for ${esc(item.title)}" title="Play trailer">▶</button>
           <div class="detail-hero-top-actions">
+            <button type="button" class="detail-hero-chip detail-hero-mute hidden" id="btn-preview-mute" aria-label="Unmute trailer" aria-pressed="true" title="Unmute trailer">◖</button>
             <button type="button" class="detail-hero-chip" id="btn-preview-share" title="Copy link to this title">Share</button>
           </div>
         </div>
@@ -3093,6 +3173,7 @@ function renderExplorePreview() {
   const previewHero = $("#explore-hero");
   const previewGlowImage = safeExternalHref(extras.backdrop_url);
   if (previewHero && previewGlowImage) previewHero.style.setProperty("--detail-glow-image", `url("${previewGlowImage}")`);
+  if (extras.trailer_key) applyTitleTrailer(extras.trailer_key, "explore", item.external_id);
 
   $("#btn-back-explore-preview").onclick = closeExplorePreview;
   const previewWatchBtn = $("#btn-preview-watch");
@@ -3296,6 +3377,47 @@ function applyTitleBackdrop(backdropUrl, pageType, pageId) {
   }
 }
 
+function applyTitleTrailer(trailerKey, pageType, pageId) {
+  const cleanKey = extractYouTubeKey(trailerKey);
+  if (!cleanKey) return;
+  if (pageType === "detail" && (state.page !== "detail" || state.detailId !== pageId)) return;
+  if (pageType === "explore" && (state.page !== "explore-detail" || String(state.previewItem?.external_id) !== String(pageId))) return;
+  const hero = document.querySelector(pageType === "detail" ? "#detail-hero" : "#explore-hero");
+  const heroMedia = hero?.querySelector(".detail-hero-media");
+  if (!hero || !heroMedia) return;
+  let frame = heroMedia.querySelector(".detail-hero-trailer");
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.className = "detail-hero-trailer";
+    frame.title = `${pageType === "detail" ? state.items.find((entry) => entry.id === pageId)?.title : state.previewItem?.title || "Title"} trailer`;
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.allow = "autoplay; encrypted-media; picture-in-picture";
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    const scrim = heroMedia.querySelector(".detail-hero-scrim");
+    heroMedia.insertBefore(frame, scrim || null);
+  }
+  if (frame.dataset.trailerKey === cleanKey) return;
+  frame.dataset.trailerKey = cleanKey;
+  const params = new URLSearchParams({ autoplay: "1", mute: "1", controls: "0", loop: "1", playlist: cleanKey, playsinline: "1", rel: "0", modestbranding: "1", enablejsapi: "1" });
+  if (window.location.origin && window.location.origin !== "null") params.set("origin", window.location.origin);
+  frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(cleanKey)}?${params.toString()}`;
+  hero.dataset.trailerPlaying = "true";
+  const muteButton = document.querySelector(pageType === "detail" ? "#btn-hero-mute" : "#btn-preview-mute");
+  if (muteButton) {
+    muteButton.classList.remove("hidden");
+    muteButton.onclick = () => {
+      const muted = muteButton.getAttribute("aria-pressed") === "true";
+      const nextMuted = !muted;
+      muteButton.setAttribute("aria-pressed", String(nextMuted));
+      muteButton.setAttribute("aria-label", nextMuted ? "Unmute trailer" : "Mute trailer");
+      muteButton.title = nextMuted ? "Unmute trailer" : "Mute trailer";
+      muteButton.textContent = nextMuted ? "◖" : "◖ ♪";
+      frame.contentWindow?.postMessage(JSON.stringify({ event: "command", func: nextMuted ? "mute" : "unMute", args: [] }), "https://www.youtube-nocookie.com");
+    };
+  }
+}
+
 function loadDetailBackdrop(item) {
   const cached = state.extrasCache.get(item.id)?.backdrop_url;
   if (cached) {
@@ -3347,6 +3469,7 @@ async function loadDetailExtras(item) {
 
   const heroPlay = $("#btn-hero-play");
   if (heroPlay && extras.trailer_key) {
+    applyTitleTrailer(extras.trailer_key, "detail", item.id);
     heroPlay.onclick = () => openTrailerModal(item.title, extras.trailer_key);
     heroPlay.setAttribute("aria-label", `Play trailer for ${item.title}`);
     heroPlay.title = "Play trailer";
@@ -3778,6 +3901,14 @@ function initEvents() {
       }
     });
   });
+  $("#explore-country-filter").addEventListener("change", (event) => {
+    state.exploreCountry = event.target.value;
+    renderOnlineResults();
+  });
+  $("#explore-language-filter").addEventListener("change", (event) => {
+    state.exploreLanguage = event.target.value;
+    renderOnlineResults();
+  });
   $("#recent-searches").addEventListener("click", (event) => {
     if (event.target.closest("[data-clear-recent-searches]")) {
       try { localStorage.removeItem("ml_recent_searches"); } catch { /* Ignore unavailable storage. */ }
@@ -4074,6 +4205,41 @@ function initEvents() {
   };
 
   window.addEventListener("message", (event) => {
+    if (event.origin === VIDY_ORIGIN || event.origin === "https://www.vidy.st") {
+      let data = event.data;
+      if (typeof data === "string") {
+        try { data = JSON.parse(data); } catch { return; }
+      }
+      if (data?.type === "PLAYER_EVENT" && data.data) {
+        let nested = data.data;
+        if (typeof nested === "string") {
+          try { nested = JSON.parse(nested); } catch { return; }
+        }
+        data = nested;
+      }
+      if (!data || !["timeupdate", "ended"].includes(data.event)) return;
+      const currentTime = Number(data.currentTime || 0);
+      const duration = Number(data.duration || 0);
+      if (!watchState.itemId || duration <= 0) return;
+      const progress = Number(data.progress ?? (currentTime / duration) * 100);
+      const completed = data.event === "ended" || progress >= 95;
+      const payload = {
+        currentTime,
+        duration,
+        progress,
+        completed,
+        season: data.season != null ? Number(data.season) : watchState.season,
+        episode: data.episode != null ? Number(data.episode) : watchState.episode,
+      };
+      const timeStr = formatDuration(currentTime);
+      const durStr = ` / ${formatDuration(duration)}`;
+      $("#watch-sync-status").textContent = completed
+        ? `Completed • ${timeStr}${durStr}`
+        : `Synced • ${timeStr}${durStr} (${Math.round(progress)}%)`;
+      syncPlaybackToServer(payload, completed);
+      return;
+    }
+
     if (event.origin === VIDEASY_ORIGIN || event.origin === "https://videasy.org") {
       let data = event.data;
       if (typeof data === "string") {

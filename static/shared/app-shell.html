@@ -13,7 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="icon" type="image/svg+xml" href="/movielist-mark.svg?v=4" />
   <link rel="icon" type="image/png" sizes="128x128" href="/movielist-mark-128.png?v=4" />
-  <link rel="stylesheet" href="/shared/styles.css?v=172" />
+  <link rel="stylesheet" href="/shared/styles.css?v=180" />
 </head>
 <body>
   <div class="app-shell">
@@ -64,12 +64,18 @@
               <button type="button" class="search-clear" id="btn-clear-search" aria-label="Clear search" hidden>&times;</button>
             </div>
           </form>
-          <div class="search-type-pills" id="search-type-pills" role="group" aria-label="Filter Explore by category">
-            <button type="button" class="pill active" data-search-type="all">All</button>
-            <button type="button" class="pill" data-search-type="movie">Movies</button>
-            <button type="button" class="pill" data-search-type="show">Shows</button>
-            <button type="button" class="pill" data-search-type="anime_show">Anime</button>
-            <button type="button" class="pill" data-search-type="anime_movie">Anime Films</button>
+          <div class="explore-filter-row">
+            <div class="search-type-pills" id="search-type-pills" role="group" aria-label="Filter Explore by category">
+              <button type="button" class="pill active" data-search-type="all">All</button>
+              <button type="button" class="pill" data-search-type="movie">Movies</button>
+              <button type="button" class="pill" data-search-type="show">Shows</button>
+              <button type="button" class="pill" data-search-type="anime_show">Anime</button>
+              <button type="button" class="pill" data-search-type="anime_movie">Anime Films</button>
+            </div>
+            <div class="explore-meta-filters" aria-label="Filter by title details">
+              <label class="select-shell"><select id="explore-country-filter" aria-label="Filter by country"><option value="all">All Countries</option></select><span class="select-chevron" aria-hidden="true"></span></label>
+              <label class="select-shell"><select id="explore-language-filter" aria-label="Filter by language"><option value="all">All Languages</option></select><span class="select-chevron" aria-hidden="true"></span></label>
+            </div>
           </div>
           <p class="search-tip" id="tmdb-key-hint">Search powered by TMDB and Tenrai.</p>
           <div class="recent-searches hidden" id="recent-searches" aria-label="Recent searches"></div>
@@ -322,7 +328,7 @@
           <h3 id="watch-modal-title">Watch</h3>
         </div>
         <div class="watch-controls-cluster">
-          <span class="select-shell watch-select-shell">
+          <span class="select-shell watch-select-shell" id="watch-quality-shell">
             <select id="watch-quality-select" class="watch-select" aria-label="Preferred quality" title="Starting quality">
               <option value="1080p">1080p</option>
               <option value="auto">Auto</option>
@@ -349,6 +355,7 @@
               <select id="watch-source-select" class="watch-select" aria-label="Stream source" title="Stream source">
                 <option value="cinelite">CineLite</option>
                 <option value="videasy">Videasy</option>
+                <option value="vidy">Vidy</option>
               </select>
               <span class="select-chevron" aria-hidden="true"></span>
             </span>
@@ -376,7 +383,7 @@
               src=""
               title="CineLite Player"
               sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
-              allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation"
+                allow="encrypted-media; autoplay *; fullscreen *; picture-in-picture *; presentation"
               allowfullscreen
             ></iframe>
           </div>
