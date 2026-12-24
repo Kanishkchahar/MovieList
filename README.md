@@ -62,10 +62,14 @@ Export a JSON backup from **Settings → Export JSON Backup** and store it somew
 
 ## Project files
 
-- `server.py` — Python HTTP server, API, and SQLite storage
-- `static/<page>/index.html` — route entry pages for Movies, Shows, Anime, Watchlist, Explore, Franchises, titles, and people
-- `static/shared/app-shell.html` — shared app layout and dialogs
-- `static/shared/app.js` — shared interface behavior and route handling
-- `static/shared/styles.css` — shared layout and visual styles
-- `static/page-loader.js` — loads the shared app into each route page
-- `start.sh` — starts the app and opens the browser
+- `server.py` and `start.sh` start the local server.
+- `movielist/config.py` resolves paths and loads local environment settings.
+- `movielist/library.py` manages SQLite, library changes, statistics, and playback progress.
+- `movielist/catalog.py` fetches and caches external title, episode, and person metadata.
+- `movielist/web.py` handles HTTP requests, API routes, and static files.
+- `static/index.html` contains the shared layout, dialogs, and ordered stylesheet and script references. All page routes serve this file directly.
+- `static/js/` groups browser logic by feature. The scripts share a scope and run in document order, starting with `core.js` and ending with `main.js`.
+- `static/css/` holds styles in cascade order. Page layout and breakpoints are in `pages.css`.
+- `static/assets/` contains the logo and icons.
+
+Run the local checks with `python3 -m unittest discover -s tests`. Tests use a temporary database and require no external services.

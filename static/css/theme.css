@@ -1,0 +1,643 @@
+/* ==========================================================================
+   Final pass: one consistent dark theme, no glow, minimal motion.
+   - One palette, one radius system, flat surfaces (no purple radial glow).
+   - No backdrop blur, no hover lift/zoom, no looping shimmer.
+   - Motion is limited to short fade-in on view/modal open and 140ms
+     color/border transitions.
+   ========================================================================== */
+
+:root {
+  --bg: #09090b;
+  --surface: #111114;
+  --surface-2: #18181b;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #f4f4f5;
+  --text-muted: #a1a1aa;
+  --text-dim: #71717a;
+  --accent: #8b18f5;
+  --accent-bright: #a855f7;
+  --accent-soft: rgba(139, 24, 245, 0.16);
+  --v-perfection: #ae42ff;
+  --v-go: #04cc93;
+  --v-timepass: #ffb600;
+  --v-skip: #ff5c7c;
+  --radius: 10px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+  --dur: 0.14s;
+  --ease: ease;
+  --ease-out-expo: ease;
+}
+
+/* ---------- Flat surfaces, no glow, no glass ---------- */
+
+.topbar {
+  background: #0b0b0d;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.library-intro,
+.search-hero {
+  background: transparent;
+}
+
+.search-panel,
+.controls-bar,
+.continue-card,
+.list-row,
+.empty-state,
+.search-empty-state,
+.person-hero,
+.modal-card,
+.modal-drawer,
+.trailer-modal-card,
+#detail-cast-section,
+.detail-compact-lower > div,
+.detail-meter-notes-grid .detail-notes-wrap,
+.explore-preview-title-card,
+.explore-preview-meter {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.detail-top,
+.detail-route .detail-top {
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.detail-rating-panel,
+.detail-meter-notes-grid .detail-rating-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.detail-rating-panel[data-verdict="perfection"],
+.detail-rating-panel[data-verdict="go_for_it"],
+.detail-rating-panel[data-verdict="timepass"],
+.detail-rating-panel[data-verdict="skip_it"] {
+  background: var(--surface);
+}
+
+.season-row,
+.cast-card,
+.explore-preview-person {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.online-card,
+#online-search-results .online-card {
+  background: transparent;
+  border: 0;
+}
+
+.explore-preview-backdrop {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.rating-verdict,
+.detail-rating-panel .rating-verdict {
+  background: transparent;
+  border: 1px solid var(--border);
+}
+
+.rating-gauge,
+.detail-rating-panel .rating-gauge {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.modal-backdrop {
+  background: rgba(0, 0, 0, 0.78);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.toast,
+.trailer-player-header {
+  background: var(--surface-2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--border);
+}
+
+.trailer-modal-card,
+.modal-card,
+.modal-drawer {
+  border: 1px solid var(--border-strong);
+}
+
+.card-corner-badge {
+  background: rgba(9, 9, 11, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border);
+}
+
+.scrim-btn,
+.detail-route .btn-trailer {
+  background: rgba(24, 24, 27, 0.94);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--border);
+}
+
+.detail-route .btn-trailer:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.detail-backdrop {
+  filter: none;
+}
+
+.media-card-scrim {
+  background: linear-gradient(to top, rgba(9, 9, 11, 0.92) 0%, rgba(9, 9, 11, 0.4) 45%, transparent 100%);
+}
+
+.detail-top::after {
+  background: linear-gradient(90deg, rgba(9, 9, 11, 0.55) 0%, rgba(9, 9, 11, 0.9) 48%, rgba(9, 9, 11, 0.72) 100%);
+}
+
+.detail-route .detail-backdrop {
+  opacity: 0.45;
+}
+
+/* Flat accent fills instead of gradients and glow */
+
+.btn-primary,
+.library-discover,
+.btn-watch-now,
+.scrim-btn-accent,
+.detail-route .status-pill[data-status-val="completed"],
+.status-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn-primary:hover,
+.library-discover:hover,
+.btn-watch-now:hover,
+.scrim-btn-accent:hover,
+.detail-route .status-pill[data-status-val="completed"]:hover,
+.status-pill.active:hover {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+  color: #fff;
+  filter: none;
+}
+
+.progress-fill,
+.season-progress span {
+  background: var(--accent);
+}
+
+.trailer-live-dot {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.select-chevron {
+  border-color: var(--text-muted);
+}
+
+.select-shell:has(> select:open) > .select-chevron,
+.select-shell:focus-within > .select-chevron {
+  border-color: var(--text);
+}
+
+.tab-btn.active {
+  background: transparent;
+  color: #fff;
+}
+
+.tab-indicator {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
+}
+
+/* ---------- Consistent color usage ---------- */
+
+.library-eyebrow,
+.search-eyebrow,
+.search-section-kicker,
+.detail-page-kicker,
+.trailer-player-kicker,
+.detail-meter-notes-grid .detail-notes-wrap .detail-field-label {
+  color: var(--accent-bright);
+}
+
+.trailer-player-kicker span {
+  color: var(--accent);
+}
+
+.detail-title,
+.detail-section-title,
+.trailer-player-heading h3,
+.explore-preview-copy h2,
+.online-title,
+.media-card-title {
+  color: var(--text);
+}
+
+.detail-overview,
+.person-bio,
+.explore-preview-overview,
+.explore-preview-tagline,
+.detail-meta,
+.online-meta {
+  color: var(--text-muted);
+}
+
+.explore-preview-meta span:first-child {
+  color: var(--accent-bright);
+}
+
+.detail-cat-badge {
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  color: var(--accent-bright);
+}
+
+.detail-genre-pill,
+.online-genres span {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.btn-accent {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-bright);
+}
+
+.btn-danger,
+.btn-danger-ghost {
+  color: var(--v-skip);
+  border-color: color-mix(in srgb, var(--v-skip), transparent 70%);
+  background: transparent;
+}
+
+#online-search-results .online-title-open:hover {
+  color: var(--text);
+}
+
+select:hover:not(:disabled),
+.form-stack select:hover:not(:disabled),
+.form-stack input:hover:not(:disabled),
+.form-stack textarea:hover:not(:disabled) {
+  background-color: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+select option:checked,
+select option:hover,
+select option:focus {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+select::picker(select) {
+  border-color: var(--border-strong);
+}
+
+select:focus,
+input:focus,
+textarea:focus,
+.search-input-wrap input:focus,
+.search-input-shell input:focus,
+.library-search-wrap input:focus,
+.detail-notes-wrap textarea:focus,
+.modal-card input:focus,
+.modal-card select:focus,
+.modal-card textarea:focus {
+  border-color: var(--accent-bright);
+  box-shadow: none;
+}
+
+/* ---------- One radius system ---------- */
+
+.media-card-art,
+.online-poster,
+.online-poster-open,
+#online-search-results .online-poster-open,
+#online-search-results .online-poster,
+.detail-poster,
+.detail-route .detail-poster,
+.explore-preview-poster,
+.search-panel,
+.detail-rating-panel,
+.detail-meter-notes-grid .detail-rating-panel,
+.detail-meter-notes-grid .detail-notes-wrap,
+.detail-compact-lower > div,
+.season-row,
+.cast-card,
+.explore-preview-person,
+.explore-preview-title-card,
+.explore-preview-meter,
+.explore-preview-backdrop,
+.person-hero,
+#detail-cast-section,
+.modal-card,
+.modal-drawer,
+.trailer-modal-card,
+.trailer-modal-card.is-theater,
+#trailer-modal .trailer-modal-card,
+#watch-modal .trailer-modal-card,
+#trailer-modal .trailer-modal-card.is-theater,
+#watch-modal .trailer-modal-card.is-theater,
+.empty-state,
+.search-empty-state {
+  border-radius: var(--radius);
+}
+
+.btn,
+.scrim-btn,
+.btn-trailer,
+.season-actions .btn,
+.trailer-player-action,
+.modal-close,
+.trailer-modal-card .modal-close,
+.controls-bar select,
+.controls-bar .btn,
+.pill-group,
+.view-toggle,
+.library-search-wrap input,
+.search-input-shell input,
+select,
+input,
+textarea,
+.detail-notes-wrap textarea,
+.detail-meter-notes-grid .detail-notes-wrap textarea,
+.form-stack select,
+.form-stack input,
+.form-stack textarea,
+.modal-card input,
+.modal-card select,
+.modal-card textarea,
+.rating-verdict,
+.rating-gauge,
+.detail-rating-panel .rating-gauge,
+.library-search-clear {
+  border-radius: var(--radius-control);
+}
+
+.pill,
+.view-btn,
+.tab-btn,
+.tab-indicator,
+.tab-count,
+.card-corner-badge,
+.status-pill,
+.detail-route .status-pill,
+.provider-chip,
+.recent-search-chip,
+.recent-search-clear,
+.detail-cat-badge,
+.detail-genre-pill,
+.online-genres span,
+.btn-search-pill,
+.btn-watch-now {
+  border-radius: var(--radius-pill);
+}
+
+.continue-thumb,
+.list-thumb,
+.list-row,
+.rating-gauge-readout * {
+  border-radius: var(--radius-control);
+}
+
+.list-row {
+  border-radius: var(--radius);
+}
+
+/* ---------- Consistent grid + typography ---------- */
+
+.media-grid,
+#online-search-results.online-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr));
+  gap: 24px 18px;
+}
+
+.media-card-title,
+#online-search-results .online-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.library-intro h1,
+.search-hero h1 {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+/* ---------- Minimal motion ---------- */
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.library-view:not(.hidden),
+.search-view:not(.hidden),
+.detail-page:not(.hidden),
+.person-page:not(.hidden) {
+  animation: fade-in 0.16s ease both;
+}
+
+.modal-backdrop:not(.hidden) .modal-card,
+.modal-backdrop:not(.hidden) .modal-drawer,
+.toast {
+  animation: fade-in 0.14s ease both !important;
+}
+
+.media-card,
+.online-card,
+.card-corner-badge,
+.detail-rating-panel,
+.modal-card,
+.modal-drawer {
+  animation: none;
+}
+
+.online-skeleton .online-poster,
+.online-skeleton-copy i {
+  animation: none;
+  background: var(--surface-2);
+}
+
+.btn,
+.tab-btn,
+.pill,
+.view-btn,
+.status-pill,
+.rating-verdict,
+.scrim-btn,
+.detail-back,
+.provider-chip,
+.recent-search-chip,
+.recent-search-clear,
+.trailer-player-action,
+.btn-trailer,
+.btn-watch-now,
+.media-card-art,
+.online-poster-open,
+.search-input-shell input,
+.library-search-wrap input,
+select,
+input,
+textarea,
+.continue-card,
+.list-row,
+.season-row,
+.cast-card,
+.explore-preview-person,
+.explore-provider,
+.modal-close {
+  transition:
+    background-color var(--dur) ease,
+    border-color var(--dur) ease,
+    color var(--dur) ease,
+    opacity var(--dur) ease;
+}
+
+.tab-indicator {
+  transition: transform 0.16s ease, width 0.16s ease, opacity 0.12s ease;
+}
+
+.select-chevron {
+  transition: transform 0.14s ease, border-color var(--dur) ease;
+}
+
+.rating-gauge-value,
+.detail-rating-panel .rating-gauge-value,
+.explore-gauge-value {
+  transition: stroke-dashoffset 0.2s ease, stroke var(--dur) ease, opacity var(--dur) ease !important;
+}
+
+.progress-fill,
+.season-progress span {
+  transition: width 0.2s ease;
+}
+
+.tab-btn.active .tab-count,
+.detail-save-state {
+  transition: background-color var(--dur) ease, color var(--dur) ease, opacity var(--dur) ease;
+}
+
+/* No hover lift, press scale, or poster zoom */
+
+.media-card,
+.media-card:hover,
+.online-card,
+.online-card:hover,
+.cast-card,
+.cast-card:hover,
+.cast-card.is-clickable:hover,
+.explore-preview-person,
+.explore-preview-person.is-clickable:hover,
+.continue-card,
+.continue-card:hover,
+.season-row,
+.season-row:hover,
+.btn,
+.btn:hover,
+.btn:active,
+.tab-btn,
+.tab-btn:hover,
+.pill,
+.pill:active,
+.view-btn,
+.view-btn:active,
+.status-pill,
+.status-pill:hover,
+.status-pill:active,
+.rating-verdict,
+.rating-verdict:hover,
+.detail-rating-panel .rating-verdict:hover,
+.rating-verdict:active,
+.scrim-btn,
+.scrim-btn:active,
+.provider-chip,
+a.provider-chip:hover,
+.explore-provider:hover,
+.trailer-player-action:hover,
+.btn-watch-now:hover,
+.btn-watch-now:active,
+.rating-gauge-value,
+.detail-rating-panel .rating-verdict .rating-dot,
+.detail-rating-panel .rating-verdict:hover .rating-dot,
+.detail-rating-panel .rating-verdict.active .rating-dot {
+  transform: none;
+}
+
+.card-poster,
+.online-poster,
+#online-search-results .online-poster,
+.media-card:hover .card-poster,
+.online-card:hover .online-poster,
+#online-search-results .online-card:hover .online-poster,
+.media-card:hover .media-card-art,
+.online-card:hover .online-poster,
+.media-card-art:hover {
+  transform: none;
+  filter: none;
+}
+
+.cast-card.is-clickable:hover,
+.season-row:hover,
+a.provider-chip:hover,
+.explore-preview-person.is-clickable:hover,
+.explore-provider:hover,
+.recent-search-chip:hover,
+.recent-search-clear:hover,
+.continue-card:hover,
+.list-row:hover,
+.media-card:hover .media-card-art,
+.media-card-art:hover,
+.online-card:hover .online-poster,
+.online-card:hover .online-poster-open,
+#online-search-results .online-poster-open:hover {
+  border-color: var(--border-strong);
+  background-color: var(--surface-2);
+}
+
+.media-card:hover .media-card-art,
+.online-card:hover .online-poster,
+#online-search-results .online-card:hover .online-poster {
+  background-color: inherit;
+}
+
+.detail-route .status-pill:hover:not([data-status-val="completed"]),
+.detail-route .status-pill.active:not([data-status-val="completed"]) {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.detail-route .status-pill.active:not([data-status-val="completed"]) {
+  border-color: rgba(168, 85, 247, 0.5);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

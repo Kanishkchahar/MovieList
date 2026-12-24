@@ -1,0 +1,381 @@
+/* Player */
+#watch-modal.modal-backdrop { padding: 0; background: #000; }
+#watch-modal .trailer-modal-card {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+#watch-modal .trailer-embed-wrap { flex: 1 1 auto; width: 100%; height: 100%; max-height: none; aspect-ratio: auto; }
+#watch-modal .trailer-player-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 0;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.72), transparent);
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+#watch-modal .trailer-modal-card:hover .trailer-player-header,
+#watch-modal .trailer-modal-card:focus-within .trailer-player-header { opacity: 1; visibility: visible; pointer-events: auto; }
+#watch-modal .trailer-player-heading { flex: 0 0 100%; text-align: center; }
+#watch-modal .watch-controls-cluster,
+#watch-modal .trailer-player-actions { justify-content: center; }
+#watch-modal .watch-controls-cluster { opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+#watch-modal .trailer-player-header:hover .watch-controls-cluster,
+#watch-modal .trailer-player-header:focus-within .watch-controls-cluster { opacity: 1; pointer-events: auto; }
+#watch-modal .watch-player-footer { display: none; }
+#watch-modal .trailer-player-heading h3 { font-size: 16px; }
+
+/* Clear watch-player header with separate title, settings, and action groups */
+#watch-modal .watch-player-header {
+  display: grid;
+  grid-template-columns: minmax(190px, 1fr) auto auto;
+  align-items: center;
+  justify-content: stretch;
+  gap: 12px 20px;
+  padding: 14px 22px;
+  background: linear-gradient(180deg, rgba(5, 5, 7, 0.96), rgba(5, 5, 7, 0.82) 76%, transparent);
+  text-align: left;
+}
+#watch-modal .trailer-player-heading {
+  grid-column: auto;
+  flex: initial;
+  min-width: 0;
+  text-align: left;
+}
+#watch-modal .trailer-player-heading h3 {
+  margin: 3px 0 0;
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#watch-modal .watch-controls-cluster,
+#watch-modal .trailer-player-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+#watch-modal .watch-controls-cluster { opacity: 1; pointer-events: auto; }
+#watch-modal .trailer-player-action,
+#watch-modal .watch-select-shell { min-height: 38px; border-radius: 10px; }
+#watch-modal .trailer-player-action { padding-inline: 12px; }
+#watch-modal .watch-episode-controls { gap: 8px; }
+
+@media (max-width: 1200px) {
+  #watch-modal .watch-player-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 14px;
+    padding: 12px 16px;
+  }
+  #watch-modal .watch-controls-cluster {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  #watch-modal .trailer-player-actions { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 640px) {
+  #watch-modal .watch-player-header { padding: 10px 12px; }
+  #watch-modal .trailer-player-heading h3 { max-width: 42vw; font-size: 14px; }
+  #watch-modal .watch-controls-cluster,
+  #watch-modal .trailer-player-actions { gap: 6px; }
+  #watch-modal .trailer-player-action,
+  #watch-modal .watch-select-shell { min-height: 34px; }
+  #watch-modal .trailer-player-action { padding-inline: 9px; font-size: 11px; }
+}
+
+/* Trailer uses the same full-screen cinema player presentation. */
+#trailer-modal.modal-backdrop { padding: 0; background: #000; }
+#trailer-modal .trailer-modal-card {
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+#trailer-modal .trailer-embed-wrap {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+}
+#trailer-modal .trailer-player-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px;
+  border: 0;
+  background: linear-gradient(180deg, rgba(5, 5, 7, 0.96), rgba(5, 5, 7, 0.82) 76%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+#trailer-modal .trailer-modal-card:hover .trailer-player-header,
+#trailer-modal .trailer-modal-card:focus-within .trailer-player-header {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+#trailer-modal .trailer-player-heading { flex: 1 1 auto; text-align: left; }
+#trailer-modal .trailer-player-heading h3 { margin: 3px 0 0; font-size: 16px; }
+#trailer-modal .trailer-player-actions { justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+#trailer-modal .trailer-player-action { min-height: 38px; padding-inline: 12px; border-radius: 10px; }
+#trailer-modal .trailer-player-footer { display: none; }
+@media (max-width: 640px) {
+  #trailer-modal .trailer-player-header { align-items: flex-start; padding: 10px 12px; }
+  #trailer-modal .trailer-player-heading h3 { max-width: 42vw; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+  #trailer-modal .trailer-player-actions { gap: 6px; }
+  #trailer-modal .trailer-player-action { min-height: 34px; padding-inline: 9px; font-size: 11px; }
+}
+
+/* Minimal, shared overlay controls for movie playback and trailers. */
+#watch-modal .watch-player-header,
+#trailer-modal .trailer-player-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 12px clamp(16px, 2.5vw, 38px) 26px;
+  border: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.46) 58%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+#watch-modal .trailer-player-heading,
+#trailer-modal .trailer-player-heading {
+  flex: 0 1 220px;
+  min-width: 150px;
+  text-align: left;
+}
+#watch-modal .trailer-player-kicker,
+#trailer-modal .trailer-player-kicker {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+#watch-modal .trailer-player-heading h3,
+#trailer-modal .trailer-player-heading h3 {
+  max-width: min(28vw, 340px);
+  margin: 3px 0 0;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#watch-modal .watch-controls-cluster,
+#watch-modal .trailer-player-actions,
+#trailer-modal .trailer-player-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#watch-modal .watch-controls-cluster { opacity: 1; pointer-events: auto; }
+#watch-modal .trailer-player-action,
+#trailer-modal .trailer-player-action,
+#watch-modal .watch-select-shell {
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 9px;
+  background-color: rgba(12, 12, 14, 0.68);
+  box-shadow: none;
+  font-size: 12px;
+}
+#watch-modal .trailer-player-action,
+#trailer-modal .trailer-player-action { padding: 0 10px; }
+#watch-modal .trailer-player-action:hover,
+#trailer-modal .trailer-player-action:hover { border-color: rgba(255, 255, 255, 0.28); background-color: rgba(35, 35, 39, 0.84); }
+#watch-modal #btn-watch-reload span,
+#watch-modal #btn-watch-fullscreen span,
+#trailer-modal #btn-trailer-reload span,
+#trailer-modal #btn-trailer-fullscreen span { display: none; }
+#watch-modal .watch-episode-controls { gap: 6px; }
+#watch-modal .trailer-player-actions .modal-close { position: static; flex: 0 0 36px; width: 36px; height: 36px; }
+#trailer-modal .trailer-player-actions .modal-close { position: static; flex: 0 0 36px; width: 36px; height: 36px; }
+
+@media (max-width: 1100px) {
+  #watch-modal .watch-player-header,
+  #trailer-modal .trailer-player-header { justify-content: flex-start; gap: 8px 12px; }
+  #watch-modal .watch-controls-cluster,
+  #watch-modal .trailer-player-actions,
+  #trailer-modal .trailer-player-actions { justify-content: flex-start; }
+  #watch-modal .trailer-player-heading,
+  #trailer-modal .trailer-player-heading { flex: 1 1 100%; }
+}
+@media (max-width: 640px) {
+  #watch-modal .watch-player-header,
+  #trailer-modal .trailer-player-header { gap: 6px 8px; padding: 10px 12px 20px; }
+  #watch-modal .trailer-player-heading h3,
+  #trailer-modal .trailer-player-heading h3 { max-width: 70vw; font-size: 13px; }
+  #watch-modal .trailer-player-action,
+  #trailer-modal .trailer-player-action,
+  #watch-modal .watch-select-shell { min-height: 32px; font-size: 11px; }
+}
+
+/* Keep player options inside the video as floating controls, not a separate toolbar. */
+#watch-modal .watch-player-header,
+#trailer-modal .trailer-player-header {
+  inset: 0;
+  display: block;
+  padding: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#watch-modal .trailer-player-heading { display: none; }
+#watch-modal .trailer-player-heading,
+#trailer-modal .trailer-player-heading {
+  position: absolute;
+  top: 18px;
+  left: 20px;
+  max-width: min(34vw, 380px);
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  background: rgba(7, 7, 9, 0.68);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+#watch-modal .trailer-player-heading h3,
+#trailer-modal .trailer-player-heading h3 { max-width: 100%; }
+#watch-modal .watch-controls-cluster,
+#trailer-modal .trailer-player-actions {
+  position: absolute;
+  bottom: 20px;
+  display: flex;
+  width: max-content;
+  max-width: calc(100% - 40px);
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(7, 7, 9, 0.74);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+#watch-modal .watch-controls-cluster { left: 20px; justify-content: flex-start; }
+#trailer-modal .trailer-player-actions { right: 20px; }
+#watch-modal .trailer-player-actions {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  width: max-content;
+  max-width: calc(100% - 40px);
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(7, 7, 9, 0.74);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+#watch-modal .trailer-player-actions .modal-close,
+#trailer-modal .trailer-player-actions .modal-close {
+  position: absolute;
+  top: 18px;
+  right: 0;
+  transform: translateY(calc(-100% - 14px));
+  background: rgba(7, 7, 9, 0.68);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+@media (max-width: 1100px) {
+  #watch-modal .watch-controls-cluster {
+    bottom: 76px;
+    left: 12px;
+    width: calc(100% - 24px);
+    max-width: none;
+    justify-content: center;
+  }
+  #watch-modal .trailer-player-actions,
+  #trailer-modal .trailer-player-actions {
+    right: 12px;
+    bottom: 12px;
+    max-width: calc(100% - 24px);
+  }
+  #watch-modal .trailer-player-heading,
+  #trailer-modal .trailer-player-heading { top: 12px; left: 12px; }
+  #watch-modal .trailer-player-actions .modal-close,
+  #trailer-modal .trailer-player-actions .modal-close { top: -6px; right: 0; }
+}
+@media (max-width: 640px) {
+  #watch-modal .watch-controls-cluster { bottom: 68px; }
+  #watch-modal .watch-controls-cluster,
+  #watch-modal .trailer-player-actions,
+  #trailer-modal .trailer-player-actions { padding: 6px; gap: 4px; }
+}
+
+/* Episode and stream settings share one compact player control bar. */
+#watch-modal .watch-controls-cluster { display: none !important; }
+#watch-modal .watch-controls-cluster {
+  top: 16px;
+  right: auto;
+  bottom: auto;
+  left: 16px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 18px;
+  background: rgba(10, 10, 12, 0.92);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+#watch-modal .watch-controls-cluster .trailer-player-action,
+#watch-modal .watch-controls-cluster .watch-select-shell {
+  height: 48px;
+  min-height: 48px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 13px;
+}
+#watch-modal .watch-controls-cluster .trailer-player-action { padding-inline: 14px; }
+#watch-modal #watch-season-select { width: 86px; }
+#watch-modal #watch-episode-select { width: 100px; }
+#watch-modal #watch-source-select { width: 132px; }
+#watch-modal #watch-quality-select { width: 118px; }
+#watch-modal .watch-controls-cluster .trailer-player-action:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.07);
+}
+@media (max-width: 900px) {
+  #watch-modal .watch-controls-cluster {
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  #watch-modal .watch-controls-cluster .trailer-player-action,
+  #watch-modal .watch-controls-cluster .watch-select-shell { height: 40px; min-height: 40px; }
+}

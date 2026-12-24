@@ -1,0 +1,252 @@
+/* Unified sizing & design for both Trailer and CineLite Watch player modals */
+#trailer-modal.modal-backdrop,
+#watch-modal.modal-backdrop {
+  padding: 16px;
+}
+#trailer-modal .trailer-modal-card,
+#watch-modal .trailer-modal-card {
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100vw - 32px), 1240px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 18px;
+}
+#trailer-modal .trailer-embed-wrap,
+#watch-modal .trailer-embed-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: calc(100dvh - 156px);
+  margin: 0;
+  border-radius: 0;
+  background: #000;
+  flex: 0 1 auto;
+}
+#trailer-modal .trailer-embed-wrap iframe,
+#watch-modal .trailer-embed-wrap iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+#trailer-modal .trailer-modal-card.is-theater,
+#watch-modal .trailer-modal-card.is-theater {
+  width: min(calc(100vw - 16px), 1680px);
+  max-height: calc(100dvh - 16px);
+  border-radius: 14px;
+}
+#trailer-modal .trailer-modal-card.is-theater .trailer-embed-wrap,
+#watch-modal .trailer-modal-card.is-theater .trailer-embed-wrap {
+  max-height: calc(100dvh - 136px);
+}
+#trailer-modal .trailer-embed-wrap:fullscreen,
+#watch-modal .trailer-embed-wrap:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  aspect-ratio: auto;
+}
+@media (max-width: 560px) {
+  #trailer-modal.modal-backdrop,
+  #watch-modal.modal-backdrop { padding: 8px; }
+  #trailer-modal .trailer-modal-card,
+  #watch-modal .trailer-modal-card { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); border-radius: 14px; }
+  #trailer-modal .trailer-embed-wrap,
+  #watch-modal .trailer-embed-wrap { max-height: calc(100dvh - 128px); }
+}
+
+/* Cinematic in-site trailer player */
+.trailer-modal-card {
+  width: min(1120px, 96vw);
+  max-height: 94vh;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 20px;
+  background: linear-gradient(145deg, rgba(24,20,32,.98), rgba(8,8,10,.99) 42%);
+  box-shadow: 0 32px 100px rgba(0,0,0,.72), 0 0 70px rgba(139,24,245,.10);
+  transition: width .24s ease, max-height .24s ease, border-radius .24s ease;
+}
+.trailer-player-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+  background: rgba(14,13,18,.72);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.trailer-player-heading { min-width: 0; }
+.trailer-player-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+  color: #c084fc;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .16em;
+}
+.trailer-player-kicker span { color: #a020ff; font-size: 10px; }
+.trailer-player-heading h3 {
+  margin: 0;
+  overflow: hidden;
+  color: #f8f7fb;
+  font-size: clamp(15px, 2vw, 19px);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trailer-player-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.trailer-player-action {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgba(255,255,255,.11);
+  border-radius: 10px;
+  background: rgba(255,255,255,.045);
+  color: #d5d1dc;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.trailer-player-action:hover,
+.trailer-player-action[aria-pressed="true"] {
+  border-color: rgba(168,85,247,.48);
+  background: rgba(139,24,245,.18);
+  color: #fff;
+}
+.trailer-modal-card .modal-close {
+  position: static;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(255,255,255,.1);
+  border-radius: 10px;
+  background: rgba(255,255,255,.045);
+  color: #eee;
+  font-size: 22px;
+  line-height: 1;
+}
+.trailer-modal-card .modal-close:hover { background: rgba(255,255,255,.13); }
+.trailer-embed-wrap {
+  width: 100%;
+  margin: 0;
+  aspect-ratio: 16 / 9;
+  border-radius: 0;
+  background: #000;
+}
+.trailer-embed-wrap iframe { width: 100%; height: 100%; }
+.trailer-player-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 14px;
+  color: #938e9c;
+  font-size: 10px;
+}
+.trailer-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #a020ff; box-shadow: 0 0 10px rgba(160,32,255,.65); }
+.trailer-modal-card.is-theater {
+  width: min(98vw, 1680px);
+  max-height: 98vh;
+  border-radius: 14px;
+}
+.trailer-embed-wrap:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
+.trailer-embed-wrap:fullscreen iframe { width: 100vw; height: 100vh; }
+@media (max-width: 560px) {
+  .trailer-modal-card { width: 100vw; max-height: 100dvh; border-radius: 14px; }
+  .trailer-player-header { padding: 12px; gap: 8px; }
+  .trailer-player-actions { gap: 5px; }
+  .trailer-player-action { min-height: 34px; padding: 0 8px; }
+  #btn-trailer-fullscreen span,
+  #btn-watch-fullscreen span { display: none; }
+  .trailer-player-footer { padding: 10px 13px 12px; }
+}
+
+/* CineLite Watch Player controls */
+.watch-player-header { flex-wrap: nowrap; }
+.watch-player-header .trailer-player-heading { flex: 1 1 auto; min-width: 0; }
+.watch-controls-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.watch-episode-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.watch-select {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
+  color: #f3f1f7;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.watch-select-shell > .select-chevron {
+  right: 11px;
+  width: 6px;
+  height: 6px;
+}
+.watch-select:hover,
+.watch-select:focus-visible {
+  border-color: rgba(168,85,247,.55);
+  outline: none;
+}
+.watch-select option {
+  background: #14121a;
+  color: #f3f1f7;
+}
+.btn-watch-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 18px;
+  background: linear-gradient(100deg, #8b18f5, #7200f5);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(139, 24, 245, 0.35);
+  transition: transform .15s ease, filter .15s ease, box-shadow .15s ease;
+}
+.btn-watch-now:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 32px rgba(139, 24, 245, 0.45);
+}
+.btn-watch-now:active {
+  transform: scale(0.97);
+}
+.continue-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+@media (max-width: 820px) {
+  .watch-player-header { flex-wrap: wrap; }
+  .watch-controls-cluster {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .watch-select { min-height: 32px; font-size: 11px; padding: 0 8px; }
+}
