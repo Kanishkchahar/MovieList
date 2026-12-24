@@ -1457,10 +1457,22 @@ function renderOnlineResults(emptyMessage = "No online results found. Try anothe
 function refreshExploreYearOptions() {
   const select = $("#explore-year-filter");
   if (!select) return;
-  const years = [...new Set(state.onlineResults.map((item) => item.year).filter(Boolean).map(String))].sort((a, b) => Number(b) - Number(a));
+  const allYears = [...new Set(state.onlineResults.map((item) => item.year).filter(Boolean).map(String))].sort((a, b) => Number(b) - Number(a));
+  const years = allYears.slice(0, 12);
+  if (state.exploreYear !== "all" && allYears.includes(state.exploreYear) && !years.includes(state.exploreYear)) years.push(state.exploreYear);
+  years.sort((a, b) => Number(b) - Number(a));
   select.innerHTML = '<option value="all">All Years</option>' + years.map((year) => `<option value="${esc(year)}">${esc(year)}</option>`).join("");
   select.value = years.includes(state.exploreYear) ? state.exploreYear : "all";
   state.exploreYear = select.value;
+}
+
+function topExploreFilterOptions(counts, selected, limit = 8) {
+  const values = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([value]) => value);
+  if (selected && counts.has(selected) && !values.includes(selected)) values.push(selected);
+  return values.sort((a, b) => a.localeCompare(b));
 }
 
 async function refreshExploreMetadata() {
@@ -1488,18 +1500,21 @@ async function refreshExploreMetadata() {
     }
   });
   await Promise.all(workers);
-  const countries = new Set();
-  const languages = new Set();
-  for (const meta of state.onlineMeta.values()) {
-    (meta.country || "").split(", ").filter(Boolean).forEach((value) => countries.add(value));
-    if (meta.language) languages.add(meta.language);
+  const countries = new Map();
+  const languages = new Map();
+  for (const item of state.onlineResults) {
+    const meta = state.onlineMeta.get(onlineResultKey(item)) || {};
+    (meta.country || "").split(", ").filter(Boolean).forEach((value) => countries.set(value, (countries.get(value) || 0) + 1));
+    if (meta.language) languages.set(meta.language, (languages.get(meta.language) || 0) + 1);
   }
   const countrySelect = $("#explore-country-filter");
   const languageSelect = $("#explore-language-filter");
-  countrySelect.innerHTML = '<option value="all">All Countries</option>' + [...countries].sort().map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
-  languageSelect.innerHTML = '<option value="all">All Languages</option>' + [...languages].sort().map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
-  countrySelect.value = countries.has(state.exploreCountry) ? state.exploreCountry : "all";
-  languageSelect.value = languages.has(state.exploreLanguage) ? state.exploreLanguage : "all";
+  const countryOptions = topExploreFilterOptions(countries, state.exploreCountry);
+  const languageOptions = topExploreFilterOptions(languages, state.exploreLanguage);
+  countrySelect.innerHTML = '<option value="all">All Countries</option>' + countryOptions.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  languageSelect.innerHTML = '<option value="all">All Languages</option>' + languageOptions.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
+  countrySelect.value = countryOptions.includes(state.exploreCountry) ? state.exploreCountry : "all";
+  languageSelect.value = languageOptions.includes(state.exploreLanguage) ? state.exploreLanguage : "all";
   state.exploreCountry = countrySelect.value;
   state.exploreLanguage = languageSelect.value;
   renderOnlineResults();
