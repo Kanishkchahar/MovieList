@@ -47,6 +47,7 @@ const state = {
   trendingCache: {},
   searchCache: new Map(),
   extrasCache: new Map(),
+  detailSeasonCache: new Map(),
   personCache: new Map(),
   searchController: null,
   loadMoreController: null,
@@ -1938,6 +1939,7 @@ function renderDetailPage(id) {
                     <button type="button" class="btn btn-sm btn-accent" data-season-step="${sIdx}" data-delta="1">+1</button>
                     <button type="button" class="btn btn-sm" data-season-complete="${sIdx}">Done</button>
                   </div>
+                  <div class="detail-episode-list" data-season-episodes="${s.season}" aria-live="polite"><div class="detail-episodes-loading">Loading episode guide…</div></div>
                 </div>
               </details>
             `;
@@ -1970,6 +1972,7 @@ function renderDetailPage(id) {
               ${isShow ? `<span>•</span><span>${getWatchedEps(item)} / ${getTotalEps(item)} eps</span>` : ""}
             </div>
             <h1 class="detail-title">${esc(item.title)}</h1>
+            ${item.overview ? `<p class="detail-hero-summary">${esc(item.overview)}</p>` : ""}
             <div class="detail-info-grid hidden" id="detail-info-grid"></div>
           </div>
         </div>
@@ -2025,6 +2028,15 @@ function renderDetailPage(id) {
   }
   loadDetailBackdrop(item);
   loadDetailExtras(item);
+  if (isShow && item.seasons_data?.length) {
+    const firstOpenSeason = item.seasons_data.find((season) => season.season === (item.current_season || 1)) || item.seasons_data[0];
+    if (firstOpenSeason) loadDetailSeasonEpisodes(item, firstOpenSeason.season);
+    $$("#detail-page-body .season-collapse").forEach((row) => {
+      row.addEventListener("toggle", () => {
+        if (row.open) loadDetailSeasonEpisodes(item, Number(row.querySelector("[data-season-episodes]")?.dataset.seasonEpisodes));
+      });
+    });
+  }
 
   let selectedVerdict = item.verdict;
   let workingSeasons = JSON.parse(JSON.stringify(item.seasons_data || []));
@@ -2128,6 +2140,12 @@ function renderDetailPage(id) {
         const percent = s.total_episodes ? (s.watched_episodes / s.total_episodes) * 100 : 0;
         progress.style.setProperty("--season-progress", `${percent}%`);
         progress.setAttribute("aria-valuenow", String(s.watched_episodes));
+        row.querySelectorAll("[data-episode-number]").forEach((episode) => {
+          const watched = Number(episode.dataset.episodeNumber) <= Number(s.watched_episodes);
+          episode.classList.toggle("is-watched", watched);
+          const status = episode.querySelector(".detail-episode-state");
+          if (status) status.textContent = watched ? "Watched" : "Not watched";
+        });
       }
     });
   };
@@ -3458,6 +3476,46 @@ function loadDetailBackdrop(item) {
   api(`/api/items/${item.id}/backdrop`)
     .then((data) => applyTitleBackdrop(data.backdrop_url, "detail", item.id))
     .catch(() => {});
+}
+
+async function loadDetailSeasonEpisodes(item, seasonNumber) {
+  if (!Number.isFinite(seasonNumber) || seasonNumber < 0) return;
+  const host = document.querySelector(`#detail-page-body [data-season-episodes="${seasonNumber}"]`);
+  if (!host) return;
+  const season = (item.seasons_data || []).find((entry) => Number(entry.season) === seasonNumber);
+  const cacheKey = `${item.id}:${seasonNumber}`;
+  let episodes = state.detailSeasonCache.get(cacheKey);
+  if (!episodes) {
+    host.innerHTML = '<div class="detail-episodes-loading">Loading episode guide…</div>';
+    try {
+      const result = await api(`/api/items/${item.id}/season/${seasonNumber}`);
+      episodes = Array.isArray(result.episodes) ? result.episodes : [];
+      state.detailSeasonCache.set(cacheKey, episodes);
+    } catch {
+      host.innerHTML = '<div class="detail-episodes-empty">Episode guide is unavailable right now.</div>';
+      return;
+    }
+  }
+  if (state.page !== "detail" || state.detailId !== item.id || !host.isConnected) return;
+  if (!episodes.length) {
+    host.innerHTML = '<div class="detail-episodes-empty">Episode details are not available for this season.</div>';
+    return;
+  }
+  host.innerHTML = episodes.map((episode) => {
+    const number = Number(episode.episode_number) || 0;
+    const watched = number > 0 && number <= Number(season?.watched_episodes || 0);
+    const airDate = episode.air_date && !Number.isNaN(Date.parse(episode.air_date))
+      ? new Date(`${episode.air_date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+      : "Release date unavailable";
+    const meta = [number ? `Episode ${number}` : "Episode", episode.runtime ? `${episode.runtime} min` : "", airDate].filter(Boolean).join(" · ");
+    return `<article class="detail-episode-card${watched ? " is-watched" : ""}" data-episode-number="${number}">
+      <div class="detail-episode-still">${episode.still_url ? `<img src="${esc(episode.still_url)}" alt="" loading="lazy" decoding="async" />` : `<span aria-hidden="true">${number ? String(number).padStart(2, "0") : "EP"}</span>`}</div>
+      <div class="detail-episode-copy"><div class="detail-episode-heading"><h3>${esc(episode.name || `Episode ${number}`)}</h3><span class="detail-episode-state">${watched ? "Watched" : "Not watched"}</span></div>
+        <div class="detail-episode-meta">${esc(meta)}</div>
+        ${episode.overview ? `<p>${esc(episode.overview)}</p>` : ""}
+      </div>
+    </article>`;
+  }).join("");
 }
 
 async function loadDetailExtras(item) {

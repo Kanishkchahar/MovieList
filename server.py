@@ -870,6 +870,49 @@ def tmdb_tv_details(api_key: str, external_id: str) -> dict | None:
     )
 
 
+SEASON_EPISODE_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
+SEASON_EPISODE_CACHE_LOCK = threading.Lock()
+
+
+def fetch_tv_season_episodes(item: dict, season_number: int) -> list[dict]:
+    external_id = str(item.get("external_id") or "").strip()
+    if item.get("external_source") != "tmdb_tv" or not external_id or season_number < 0:
+        return []
+    cache_key = (external_id, season_number)
+    now = time.monotonic()
+    with SEASON_EPISODE_CACHE_LOCK:
+        cached = SEASON_EPISODE_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return copy.deepcopy(cached[1])
+
+    api_key = get_tmdb_key()
+    if not api_key:
+        return []
+    data = request_json(
+        f"https://api.themoviedb.org/3/tv/{quote(external_id, safe='')}/season/{season_number}",
+        [("api_key", api_key)],
+    ) or {}
+    episodes = []
+    for episode in data.get("episodes") or []:
+        still_path = episode.get("still_path")
+        episodes.append({
+            "episode_number": int(episode.get("episode_number") or 0),
+            "name": str(episode.get("name") or "").strip(),
+            "overview": str(episode.get("overview") or "").strip(),
+            "air_date": str(episode.get("air_date") or ""),
+            "runtime": int(episode.get("runtime") or 0) or None,
+            "still_url": f"https://image.tmdb.org/t/p/w300{still_path}" if still_path else None,
+        })
+    with SEASON_EPISODE_CACHE_LOCK:
+        expired = [key for key, value in SEASON_EPISODE_CACHE.items() if value[0] <= now]
+        for key in expired:
+            SEASON_EPISODE_CACHE.pop(key, None)
+        while len(SEASON_EPISODE_CACHE) >= 96:
+            SEASON_EPISODE_CACHE.pop(next(iter(SEASON_EPISODE_CACHE)))
+        SEASON_EPISODE_CACHE[cache_key] = (time.monotonic() + 1800, copy.deepcopy(episodes))
+    return episodes
+
+
 def tmdb_movie_details(api_key: str, external_id: str) -> dict | None:
     if not api_key.strip():
         return None
@@ -933,7 +976,7 @@ def fetch_item_backdrop(item: dict) -> str | None:
         timeout=SEARCH_HTTP_TIMEOUT_SECONDS,
     ) or {}
     path = details.get("backdrop_path")
-    backdrop_url = f"https://image.tmdb.org/t/p/w780{path}" if path else None
+    backdrop_url = f"https://image.tmdb.org/t/p/w1280{path}" if path else None
     with BACKDROP_CACHE_LOCK:
         BACKDROP_CACHE[cache_key] = (time.monotonic() + (1800 if backdrop_url else 120), backdrop_url)
     return backdrop_url
@@ -1750,6 +1793,15 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 }
             )
             return 200, response
+
+        season_match = re.fullmatch(r"/api/items/(\d+)/season/(\d+)", path)
+        if method == "GET" and season_match:
+            item_id, season_number = map(int, season_match.groups())
+            with db_connection() as connection:
+                item = get_item(connection, item_id)
+            if item is None:
+                raise ApiError(404, "Item not found")
+            return 200, {"episodes": fetch_tv_season_episodes(item, season_number)}
 
         match = re.fullmatch(r"/api/items/(\d+)(?:/(episode|extras|backdrop|progress))?", path)
         if match:
