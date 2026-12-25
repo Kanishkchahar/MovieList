@@ -34,3 +34,19 @@ class PosterTests(unittest.TestCase):
             self.assertIn("/movie/123/images", request.call_args.args[0])
             self.assertTrue(choices[0]["thumbnail"].endswith("/w185/test.jpg"))
             self.assertEqual(posters.poster_alternatives("unknown","123"), [])
+
+    def test_backdrop_gallery_keeps_primary_and_filters_small_images(self):
+        item = {"external_source": "tmdb_movie", "external_id": "123", "title": "Example"}
+        primary = "https://image.tmdb.org/t/p/w1280/primary.jpg"
+        response = {"backdrops": [
+            {"file_path": "/small.jpg", "width": 900, "vote_average": 10},
+            {"file_path": "/another.jpg", "width": 1920, "vote_average": 8},
+            {"file_path": "/primary.jpg", "width": 1920, "vote_average": 7},
+        ]}
+        with patch.object(catalog, "get_tmdb_key", return_value="test"), \
+             patch.object(catalog, "fetch_item_backdrop", return_value=primary), \
+             patch.object(catalog, "request_json", return_value=response):
+            catalog.BACKDROP_GALLERY_CACHE.clear()
+            self.assertEqual(catalog.fetch_item_backdrops(item), [
+                primary, "https://image.tmdb.org/t/p/w1280/another.jpg"
+            ])

@@ -445,6 +445,51 @@ def fetch_item_backdrop(item: dict) -> str | None:
     return backdrop_url
 
 
+def fetch_item_backdrops(item: dict) -> list[str]:
+    """Return a small, ordered gallery for a title's detail-page backdrop."""
+    primary = fetch_item_backdrop(item)
+    source = str(item.get("external_source") or "")
+    external_id = str(item.get("external_id") or "").strip()
+    kind = "movie" if source == "tmdb_movie" else "tv" if source == "tmdb_tv" else ""
+    api_key = get_tmdb_key()
+    if not api_key:
+        return [primary] if primary else []
+    if not kind or not external_id:
+        resolved = resolve_tmdb_title(item, api_key)
+        if not resolved:
+            return [primary] if primary else []
+        kind, external_id = resolved
+
+    cache_key = (kind, external_id)
+    now = time.monotonic()
+    with BACKDROP_GALLERY_CACHE_LOCK:
+        cached = BACKDROP_GALLERY_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return list(cached[1])
+
+    data = request_json(
+        f"https://api.themoviedb.org/3/{kind}/{quote(external_id, safe='')}/images",
+        [("api_key", api_key), ("include_image_language", "en,null")],
+        timeout=METADATA_HTTP_TIMEOUT_SECONDS,
+    ) or {}
+    candidates = [row for row in data.get("backdrops", []) if isinstance(row, dict)
+                  and isinstance(row.get("file_path"), str) and row["file_path"].startswith("/")
+                  and (row.get("width") or 0) >= 1280]
+    candidates.sort(key=lambda row: (row.get("iso_639_1") is not None,
+                                     -(row.get("vote_average") or 0), -(row.get("width") or 0)))
+    urls = [primary] if primary else []
+    for row in candidates:
+        url = "https://image.tmdb.org/t/p/w1280" + row["file_path"]
+        if url not in urls:
+            urls.append(url)
+        if len(urls) == 6:
+            break
+    if len(urls) > 1:
+        with BACKDROP_GALLERY_CACHE_LOCK:
+            BACKDROP_GALLERY_CACHE[cache_key] = (time.monotonic() + 1800, list(urls))
+    return urls
+
+
 ANILIST_ID_CACHE: dict[str, str | None] = {}
 EXTRAS_CACHE_TTL_SECONDS = 1200
 EXTRAS_CACHE_MAX_ENTRIES = 192
@@ -452,6 +497,8 @@ EXTRAS_CACHE_LOCK = threading.Lock()
 EXTRAS_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
 BACKDROP_CACHE_LOCK = threading.Lock()
 BACKDROP_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
+BACKDROP_GALLERY_CACHE_LOCK = threading.Lock()
+BACKDROP_GALLERY_CACHE: dict[tuple[str, str], tuple[float, list[str]]] = {}
 TRENDING_CACHE_TTL_SECONDS = 600
 TRENDING_CACHE_LOCK = threading.Lock()
 TRENDING_CACHE: dict[tuple[str, int], tuple[float, list[dict], bool]] = {}
@@ -1034,5 +1081,7 @@ def clear_catalog_caches() -> None:
         POSTER_CACHE.clear()
     with BACKDROP_CACHE_LOCK:
         BACKDROP_CACHE.clear()
+    with BACKDROP_GALLERY_CACHE_LOCK:
+        BACKDROP_GALLERY_CACHE.clear()
     with SEASON_EPISODE_CACHE_LOCK:
         SEASON_EPISODE_CACHE.clear()

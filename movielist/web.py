@@ -28,6 +28,7 @@ from movielist.catalog import (
     clear_catalog_caches,
     enrich_create_payload,
     fetch_item_backdrop,
+    fetch_item_backdrops,
     fetch_item_extras,
     fetch_person_details,
     fetch_trending,
@@ -41,7 +42,7 @@ from movielist.catalog import (
 
 
 PAGE_ROUTE = re.compile(
-    r"/(?:movies|shows|anime|watchlist|franchises(?:/(?:marvel-television|dc))?|"
+    r"/(?:movies|shows|anime|watching|watchlist|franchises(?:/(?:marvel-television|dc))?|"
     r"explore(?:/(?:tmdb_movie|tmdb_tv|jikan)/\d+)?|(?:title|person)(?:/\d+)?)/?"
 )
 STATIC_CACHE_LOCK = threading.Lock()
@@ -290,7 +291,7 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 raise ApiError(404, "Item not found")
             return 200, {"episodes": fetch_tv_season_episodes(item, season_number)}
 
-        match = re.fullmatch(r"/api/items/(\d+)(?:/(episode|extras|backdrop|progress))?", path)
+        match = re.fullmatch(r"/api/items/(\d+)(?:/(episode|extras|backdrop|backdrops|progress))?", path)
         if match:
             item_id = int(match.group(1))
             sub = match.group(2)
@@ -306,6 +307,12 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 if item is None:
                     raise ApiError(404, "Item not found")
                 return 200, {"backdrop_url": fetch_item_backdrop(item)}
+            if method == "GET" and sub == "backdrops":
+                with db_connection() as connection:
+                    item = get_item(connection, item_id)
+                if item is None:
+                    raise ApiError(404, "Item not found")
+                return 200, {"backdrops": fetch_item_backdrops(item)}
             if method == "POST" and sub == "progress":
                 if not isinstance(payload, dict):
                     raise ApiError(400, "Invalid progress payload")
