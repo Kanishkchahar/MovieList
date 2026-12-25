@@ -7,7 +7,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = ROOT / "static"
-DB_PATH = ROOT / "movielist.db"
 
 
 def load_dotenv() -> None:
@@ -26,3 +25,5 @@ def load_dotenv() -> None:
 
 
 load_dotenv()
+
+DB_PATH = Path(os.environ.get("MOVIELIST_DB_PATH", str(ROOT / "movielist.db")))

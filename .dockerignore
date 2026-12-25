@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+.agents
+.aws
+.codex
+.freebuff
+__pycache__
+**/__pycache__
+*.db
+*.db-*
+*.sqlite*
+static/assets/uploads
+tests
+docs

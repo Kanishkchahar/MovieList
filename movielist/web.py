@@ -353,6 +353,8 @@ class MovieListHandler(BaseHTTPRequestHandler):
         relative = decoded.lstrip("/") or "index.html"
         root = STATIC_DIR.resolve()
         target = (STATIC_DIR / relative).resolve()
+        if re.fullmatch(r"/assets/uploads/[0-9a-f]{64}\.(?:jpg|png|webp)", decoded):
+            root = (STATIC_DIR / "assets" / "uploads").resolve()
         if not target.is_relative_to(root):
             self.send_json(404, {"error": "Not found"})
             return

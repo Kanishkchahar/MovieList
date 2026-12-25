@@ -22,8 +22,9 @@ def main() -> None:
         port = 3000
 
     initialize_database()
-    server = ReusableThreadingHTTPServer(("127.0.0.1", port), MovieListHandler)
-    address = "http://127.0.0.1:" + str(port)
+    host = os.environ.get("HOST", "127.0.0.1")
+    server = ReusableThreadingHTTPServer((host, port), MovieListHandler)
+    address = "http://" + host + ":" + str(port)
     print("MovieList running at " + address, flush=True)
     if args.open:
         timer = threading.Timer(0.5, webbrowser.open, args=(address,))
