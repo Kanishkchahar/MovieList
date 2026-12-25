@@ -1,4 +1,5 @@
 function renderDetailPage(id) {
+  stopDetailBackdropSlideshow();
   const item = state.items.find((i) => i.id === id);
   if (!item) {
     if (!state.libraryLoaded) {
@@ -71,6 +72,12 @@ function renderDetailPage(id) {
         <div class="detail-hero-scrim" aria-hidden="true"></div>
         <button type="button" class="detail-hero-chip trailer-chip hidden" id="btn-hero-play" aria-label="Play trailer for ${esc(item.title)}" title="Play trailer"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2v12l10-6z"/></svg>Trailer</button>
         <div class="detail-hero-top-actions">
+          <div class="backdrop-slideshow-controls hidden" id="backdrop-slideshow-controls" role="group" aria-label="Backdrop slideshow">
+            <button type="button" id="backdrop-slide-prev" aria-label="Previous backdrop">‹</button>
+            <span id="backdrop-slide-count" aria-live="polite"></span>
+            <button type="button" id="backdrop-slide-next" aria-label="Next backdrop">›</button>
+            <button type="button" id="backdrop-slide-toggle" aria-label="Pause backdrop slideshow" aria-pressed="false">Ⅱ</button>
+          </div>
           <button type="button" class="detail-hero-chip" id="btn-detail-back">← Back</button>
           <button type="button" class="detail-hero-chip" id="btn-hero-share" title="Copy link to this title">Share</button>
         </div>
@@ -79,7 +86,7 @@ function renderDetailPage(id) {
           <div class="detail-cols">
       <div class="detail-main-col">
         <div class="detail-head">
-          ${item.poster_url ? `<img class="detail-poster" role="button" tabindex="0" aria-label="View full poster" title="View full poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
+          ${item.poster_url ? `<img class="detail-poster" role="button" tabindex="0" aria-label="View full poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
           <div class="detail-hero-info">
             <div class="detail-meta" id="detail-meta-line">
               <span>${esc(CATEGORY_LABELS[item.category])}</span>
@@ -102,8 +109,10 @@ function renderDetailPage(id) {
         <section class="detail-side-card detail-actions-card" aria-label="Watch and library actions">
           <button type="button" class="detail-side-watch" id="btn-watch-now">${item.playback_time > 10 ? `▶ Resume (${formatDuration(item.playback_time)})` : "▶ Watch"}</button>
           <div class="title-library-controls">
-            <button type="button" class="title-save-button" data-status-val="plan_to_watch" aria-pressed="${item.status === 'plan_to_watch'}">${item.status === "plan_to_watch" ? "✓ In Watchlist" : "+ Add to Watchlist"}</button>
-            <label class="title-progress-control"><span>Progress</span>
+            <div class="title-save-control"><span class="title-control-label">WATCHLIST</span>
+              <button type="button" class="title-save-button" data-status-val="plan_to_watch" aria-pressed="${item.status === 'plan_to_watch'}">${item.status === "plan_to_watch" ? "✓ Saved" : "+ Add to Watchlist"}</button>
+            </div>
+            <label class="title-progress-control"><span>Tracking</span>
               <select id="detail-status" aria-label="Watching progress">
                 ${[["none","Not started"],["plan_to_watch","Watchlist"],["watching","Watching"],["completed","Watched"]].map(([value,label]) => `<option value="${value}"${item.status === value ? " selected" : ""}>${label}</option>`).join("")}
               </select>
@@ -137,6 +146,7 @@ function renderDetailPage(id) {
     };
   }
   loadDetailBackdrop(item);
+  loadDetailBackdropGallery(item);
   loadDetailExtras(item);
   if (isShow && item.seasons_data?.length) {
     const firstOpenSeason = item.seasons_data.find((season) => season.season === (item.current_season || 1)) || item.seasons_data[0];
@@ -188,7 +198,7 @@ function renderDetailPage(id) {
       if (idx !== -1) state.items[idx] = updated;
       workingSeasons = JSON.parse(JSON.stringify(updated.seasons_data || []));
       refreshSeasonRows();
-      state.detailReturnTab = statusVal === "plan_to_watch" ? "watchlist" : item.category;
+      state.detailReturnTab = statusVal === "plan_to_watch" ? "watchlist" : statusVal === "watching" ? "watching" : item.category;
       state.tab = state.detailReturnTab;
       localStorage.setItem("ml_tab", state.tab);
       history.replaceState({ ...(history.state || {}), returnTab: state.detailReturnTab }, "", location.href);
@@ -220,7 +230,7 @@ function renderDetailPage(id) {
   const syncStatusButtons = (status) => {
     statusInput.value = status;
     const saved = status === "plan_to_watch";
-    saveButton.textContent = saved ? "✓ In Watchlist" : "+ Add to Watchlist";
+    saveButton.textContent = saved ? "✓ Saved" : "+ Add to Watchlist";
     saveButton.setAttribute("aria-pressed", String(saved));
   };
   statusInput.addEventListener("change", () => {

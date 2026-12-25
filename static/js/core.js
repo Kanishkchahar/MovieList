@@ -1,12 +1,13 @@
-const VALID_TABS = new Set(["movie", "show", "anime_show", "anime_movie", "watchlist", "franchises", "search"]);
+const VALID_TABS = new Set(["movie", "show", "anime_show", "anime_movie", "watching", "watchlist", "franchises", "search"]);
 const VALID_VIEWS = new Set(["grid", "list"]);
 const VALID_SORTS = new Set(["updated", "verdict", "year", "title"]);
-const TAB_ROUTES = { movie: "/movies", show: "/shows", anime_show: "/anime", anime_movie: "/anime", watchlist: "/watchlist", franchises: "/franchises", search: "/explore" };
+const TAB_ROUTES = { movie: "/movies", show: "/shows", anime_show: "/anime", anime_movie: "/anime", watching: "/watching", watchlist: "/watchlist", franchises: "/franchises", search: "/explore" };
 
 function tabFromLocation() {
   const path = window.location.pathname.replace(/\/$/, "") || "/";
   if (path === "/shows") return "show";
   if (path === "/anime") return "anime_show";
+  if (path === "/watching") return "watching";
   if (path === "/watchlist") return "watchlist";
   if (path === "/franchises" || (path === "/franchises/marvel-television" || path === "/franchises/dc")) return "franchises";
   if (path === "/explore") return "search";
@@ -43,7 +44,7 @@ const state = {
   hasTmdbKey: true,
   searchRequestId: 0,
   searchType: "all",
-  tabQueries: { movie: "", show: "", anime_show: "", anime_movie: "", watchlist: "", franchises: "" },
+  tabQueries: { movie: "", show: "", anime_show: "", anime_movie: "", watching: "", watchlist: "", franchises: "" },
   trendingCache: {},
   searchCache: new Map(),
   extrasCache: new Map(),

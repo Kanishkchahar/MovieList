@@ -5,25 +5,29 @@ function tabCategoryList(tab) {
 }
 
 function getHomeBaseItems(tab) {
+  if (tab === "watching") return state.items.filter((i) => i.status === "watching");
   if (tab === "watchlist") return state.items.filter((i) => i.status === "plan_to_watch");
   const cats = tabCategoryList(tab);
-  return state.items.filter((i) => cats.includes(i.category) && i.status !== "plan_to_watch");
+  return state.items.filter((i) => cats.includes(i.category) && i.status === "completed");
 }
 
 function getTabPoolItems(tab) {
+  if (tab === "watching") return state.items.filter((i) => i.status === "watching");
   if (tab === "watchlist") return state.items.filter((i) => i.status === "plan_to_watch");
   const cats = tabCategoryList(tab);
-  return state.items.filter((i) => cats.includes(i.category));
+  return state.items.filter((i) => cats.includes(i.category) && i.status === "completed");
 }
 
 function getFilteredLibraryItems() {
   const cats = tabCategoryList(state.tab);
   let list = state.items.filter((item) => {
-    if (state.tab === "watchlist") {
+    if (state.tab === "watching") {
+      if (item.status !== "watching") return false;
+    } else if (state.tab === "watchlist") {
       if (item.status !== "plan_to_watch") return false;
     } else {
       if (!cats.includes(item.category)) return false;
-      if (item.status === "plan_to_watch" && state.rowFilter?.type !== "watchlist") return false;
+      if (item.status !== "completed" && state.rowFilter?.type !== "watchlist") return false;
     }
     if (state.rowFilter) {
       if (state.rowFilter.type === "watching" && item.status !== "watching") return false;
@@ -68,11 +72,11 @@ function getFilteredLibraryItems() {
 }
 
 function updateGenreOptions() {
-  const baseItems = state.items.filter((item) =>
-    state.tab === "watchlist"
-      ? item.status === "plan_to_watch"
-      : tabCategoryList(state.tab).includes(item.category) && item.status !== "plan_to_watch"
-  );
+  const baseItems = state.items.filter((item) => {
+    if (state.tab === "watching") return item.status === "watching";
+    if (state.tab === "watchlist") return item.status === "plan_to_watch";
+    return tabCategoryList(state.tab).includes(item.category) && item.status === "completed";
+  });
   const genres = new Set();
   for (const item of baseItems) {
     for (const g of item.genres || []) genres.add(g);
@@ -175,7 +179,7 @@ function buildHomeRows(tab) {
   const recent = [...pool].sort(
     (a, b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id - a.id
   );
-  if (recent.length) rows.push({ key: "recent", title: "Recently added", items: recent });
+  if (recent.length) rows.push({ key: "recent", title: "All", items: recent });
   if (tab === "watchlist" || pool.length <= 3) return rows;
   for (const tier of [...METER_TIERS].reverse()) {
     const items = sortByRecent(pool.filter((i) => i.verdict === tier));

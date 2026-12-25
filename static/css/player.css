@@ -379,3 +379,45 @@
   #watch-modal .watch-controls-cluster .trailer-player-action,
   #watch-modal .watch-controls-cluster .watch-select-shell { height: 40px; min-height: 40px; }
 }
+
+/* Stream preferences sit beside the source selector and report verified options. */
+#watch-modal .watch-find-row {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, .1);
+}
+#watch-modal .watch-find-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#watch-modal .watch-find-controls .watch-select-shell {
+  min-width: 122px;
+}
+#watch-modal .watch-find-controls .watch-select {
+  width: 122px;
+}
+#watch-modal #btn-watch-find-4k[aria-pressed="true"] {
+  border-color: #ae78ff;
+  background: #512896;
+  color: #fff;
+}
+#watch-modal .watch-find-status {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: #e8d8ff;
+  font-size: 11px;
+  line-height: 1.3;
+}
+#watch-modal .watch-find-status:empty { display: none; }
+#watch-modal .watch-find-status[data-state="missing"] { color: #ffcfac; }
+@media (max-width: 600px) {
+  #watch-modal .watch-find-controls { flex: 0 0 auto; }
+  #watch-modal .watch-find-controls .watch-select-shell,
+  #watch-modal .watch-find-controls .watch-select { min-width: 106px; width: 106px; }
+}

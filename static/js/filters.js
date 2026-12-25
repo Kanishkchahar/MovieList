@@ -53,6 +53,13 @@ function renderLibrary() {
   }
   if (backBtn) backBtn.classList.toggle("hidden", rowsMode);
   if (rowsMode) {
+    if (state.tab === "watching" && getHomeBaseItems(state.tab).length) {
+      const list = getFilteredLibraryItems();
+      container.className = "watchlist-grid";
+      container.innerHTML = `<h1>Watching <span class="row-count">${list.length}</span></h1>
+        <div class="poster-row">${list.map(rowCardHtml).join("")}</div>`;
+      return;
+    }
     if (state.tab === "watchlist" && getHomeBaseItems(state.tab).length) {
       const list = getFilteredLibraryItems();
       container.className = "watchlist-grid";

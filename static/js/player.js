@@ -4,7 +4,17 @@ const VIDEASY_ORIGIN = "https://player.videasy.org";
 const VIDEASY_ACCENT = "a020f0";
 const VIDY_ORIGIN = "https://vidy.st";
 const VIDY_ACCENT = "8500FF";
-const WATCH_SOURCES = { cinelite: "CineLite", videasy: "Videasy", vidy: "Vidy" };
+const VIDRIFT_ORIGIN = "https://embed.vidrift.net";
+const VIDARIUM_ORIGIN = "https://vidarium.st";
+const FRAMEXTV_ORIGIN = "https://framextv.app";
+const WATCH_SOURCES = {
+  cinelite: "CineLite",
+  videasy: "Videasy",
+  vidy: "Vidy",
+  vidrift: "VidRift",
+  vidarium: "Vidarium",
+  framextv: "FrameXTV",
+};
 
 const watchState = {
   itemId: null,
@@ -20,7 +30,12 @@ const watchState = {
   trackerBusy: false,
   trackerPending: false,
   loadTimer: null,
+  pendingResumeTime: 0,
   source: "cinelite",
+  find4k: false,
+  audioPreference: "auto",
+  findRequest: null,
+  findTimer: null,
 };
 
 const trailerState = {
@@ -144,15 +159,211 @@ function buildVidyUrl(item, embedId, season, episode, resumeTime = 0) {
   return `${VIDY_ORIGIN}${path}?${params.toString()}`;
 }
 
+function buildVidriftUrl(item, embedId, season, episode) {
+  const isAnime = item.category === "anime_show" || item.category === "anime_movie";
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const path = isAnime
+    ? `/embed/anilist/${encodeURIComponent(embedId)}${isShow ? `/${episode}` : ""}`
+    : `/embed${getWatchPath(item, embedId, season, episode)}`;
+  const params = new URLSearchParams({ brandColor: CINELITE_ACCENT, exit: "1" });
+  return `${VIDRIFT_ORIGIN}${path}?${params.toString()}`;
+}
+
+function buildVidariumUrl(item, embedId, season, episode, resumeTime = 0) {
+  const params = new URLSearchParams({ color: CINELITE_ACCENT, autoplay: "1", back: "close" });
+  if (resumeTime > 5) params.set("t", String(Math.floor(resumeTime)));
+  return `${VIDARIUM_ORIGIN}/embed${getWatchPath(item, embedId, season, episode)}?${params.toString()}`;
+}
+
+function buildFramextvUrl(item, embedId, season, episode, resumeTime = 0) {
+  const params = new URLSearchParams({ color: CINELITE_ACCENT, autoplay: "1" });
+  if (resumeTime > 5) params.set("t", String(Math.floor(resumeTime)));
+  return `${FRAMEXTV_ORIGIN}/embed${getWatchPath(item, embedId, season, episode)}?${params.toString()}`;
+}
+
 function buildWatchUrl(item, embedId, season, episode, quality, resumeTime = 0) {
   if (watchState.source === "vidy") return buildVidyUrl(item, embedId, season, episode, resumeTime);
   if (watchState.source === "videasy") return buildVideasyUrl(item, embedId, season, episode, resumeTime);
+  if (watchState.source === "vidrift") return buildVidriftUrl(item, embedId, season, episode);
+  if (watchState.source === "vidarium") return buildVidariumUrl(item, embedId, season, episode, resumeTime);
+  if (watchState.source === "framextv") return buildFramextvUrl(item, embedId, season, episode, resumeTime);
   return buildCineliteUrl(item, embedId, season, episode, quality, resumeTime);
 }
 
 function syncWatchSourceControls() {
   const qualityShell = $("#watch-quality-shell");
   if (qualityShell) qualityShell.classList.toggle("hidden", watchState.source !== "cinelite");
+}
+
+const WATCH_AUDIO_LABELS = { hi: "Hindi", en: "English", ta: "Tamil", te: "Telugu", ml: "Malayalam", ja: "Japanese" };
+const WATCH_AUDIO_MATCHES = {
+  hi: /hindi|हिन्दी|हिंदी/i,
+  en: /\b(english|eng)\b/i,
+  ta: /tamil|தமிழ்/i,
+  te: /telugu|తెలుగు/i,
+  ml: /malayalam|മലയാളം/i,
+  ja: /japanese|日本語/i,
+};
+
+function hasWatchFindPreference() {
+  return watchState.find4k || watchState.audioPreference !== "auto";
+}
+
+function watchFindLabel() {
+  return [watchState.find4k ? "4K" : "", WATCH_AUDIO_LABELS[watchState.audioPreference] || ""].filter(Boolean).join(" + ");
+}
+
+function setWatchFindStatus(message = "", state = "") {
+  const el = $("#watch-find-status");
+  if (!el) return;
+  el.textContent = message;
+  el.dataset.state = state;
+}
+
+function cancelWatchFind() {
+  clearTimeout(watchState.findTimer);
+  watchState.findTimer = null;
+  watchState.findRequest = null;
+}
+
+function sendVidriftCommand(message) {
+  const frame = $("#watch-frame");
+  if (watchState.source !== "vidrift" || !frame?.contentWindow) return;
+  frame.contentWindow.postMessage(message, VIDRIFT_ORIGIN);
+}
+
+function watchFindTimeout(delay = 5500) {
+  clearTimeout(watchState.findTimer);
+  const request = watchState.findRequest;
+  if (!request) return;
+  watchState.findTimer = setTimeout(() => {
+    if (watchState.findRequest !== request) return;
+    if (!request.lastState) {
+      cancelWatchFind();
+      setWatchFindStatus("Could not read stream options. Try again or choose inside the player.", "missing");
+      return;
+    }
+    request.pending = null;
+    inspectVidriftOptions(request.lastState);
+  }, delay);
+}
+
+function beginWatchFind() {
+  cancelWatchFind();
+  if (!hasWatchFindPreference()) {
+    setWatchFindStatus();
+    return;
+  }
+  watchState.findRequest = {
+    visitedSources: new Set(),
+    visitedServers: new Set(),
+    lastState: null,
+    pending: null,
+    steps: 0,
+  };
+  setWatchFindStatus(`Looking for ${watchFindLabel()}…`);
+  watchFindTimeout(12000);
+}
+
+function restoreWatchFindPreferences() {
+  watchState.find4k = localStorage.getItem("watch_find_4k") === "true";
+  const audio = localStorage.getItem("watch_audio_language") || "auto";
+  watchState.audioPreference = WATCH_AUDIO_MATCHES[audio] ? audio : "auto";
+  const button = $("#btn-watch-find-4k");
+  if (button) button.setAttribute("aria-pressed", String(watchState.find4k));
+  const select = $("#watch-audio-preference");
+  if (select) select.value = watchState.audioPreference;
+  setWatchFindStatus();
+}
+
+function requestWatchFind() {
+  if (!hasWatchFindPreference()) {
+    cancelWatchFind();
+    setWatchFindStatus();
+    return;
+  }
+  if (watchState.source !== "vidrift") {
+    setWatchSource("vidrift");
+    return;
+  }
+  beginWatchFind();
+  sendVidriftCommand({ type: "vidrift:get-state" });
+  watchFindTimeout();
+}
+
+function inspectVidriftOptions(data) {
+  const request = watchState.findRequest;
+  if (!request || watchState.source !== "vidrift" || !data || request.steps >= 30) {
+    if (request?.steps >= 30) {
+      cancelWatchFind();
+      setWatchFindStatus(`No advertised ${watchFindLabel()} match found on VidRift.`, "missing");
+    }
+    return;
+  }
+  const server = String(data.server ?? "default");
+  const source = String(data.source ?? "default");
+  if (request.pending && (
+    request.pending.server !== server ||
+    (request.pending.source != null && request.pending.source !== source)
+  )) return;
+  request.pending = null;
+  request.lastState = data;
+  clearTimeout(watchState.findTimer);
+
+  const qualities = Array.isArray(data.qualities) ? data.qualities : [];
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+  const audios = Array.isArray(data.audios) ? data.audios : [];
+  const servers = Array.isArray(data.servers) ? data.servers : [];
+  if (!qualities.length && !sources.length && !servers.length && request.steps < 3) {
+    request.steps += 1;
+    sendVidriftCommand({ type: "vidrift:get-state" });
+    watchFindTimeout();
+    return;
+  }
+  const qualityOption = qualities.find((option) => /\b(4k|2160p|uhd)\b/i.test(String(option.label || option.value || "")));
+  const audioPattern = WATCH_AUDIO_MATCHES[watchState.audioPreference];
+  const audioOption = audioPattern && audios.find((option) => audioPattern.test(String(option.label || "")));
+  const currentSource = sources.find((option) => String(option.value) === source);
+  const currentServer = servers.find((option) => String(option.value) === server);
+  const sourceHasAudio = audioPattern && currentSource && audioPattern.test(String(currentSource.label || ""));
+  const serverHasAudio = audioPattern && currentServer && audioPattern.test(String(currentServer.label || ""));
+  if ((!watchState.find4k || qualityOption) && (!audioPattern || audioOption || sourceHasAudio || serverHasAudio)) {
+    const choice = { type: "vidrift:set" };
+    if (qualityOption) choice.quality = qualityOption.value;
+    if (audioOption) choice.audio = audioOption.value;
+    sendVidriftCommand(choice);
+    cancelWatchFind();
+    setWatchFindStatus(`Found ${watchFindLabel()} option on VidRift. Check playback in the player.`, "found");
+    return;
+  }
+
+  request.steps += 1;
+  setWatchFindStatus(`Checking sources for ${watchFindLabel()}… ${request.steps} checked`);
+  request.visitedServers.add(server);
+  request.visitedSources.add(`${server}|${source}`);
+  const remainingSources = sources.filter((option) => !request.visitedSources.has(`${server}|${String(option.value)}`));
+  remainingSources.sort((a, b) => Number(Boolean(audioPattern && audioPattern.test(String(b.label || "")))) - Number(Boolean(audioPattern && audioPattern.test(String(a.label || "")))));
+  if (remainingSources.length) {
+    const nextSource = String(remainingSources[0].value);
+    request.visitedSources.add(`${server}|${nextSource}`);
+    request.pending = { server, source: nextSource };
+    sendVidriftCommand({ type: "vidrift:set", source: nextSource });
+    watchFindTimeout();
+    return;
+  }
+  const remainingServers = servers.filter((option) => !request.visitedServers.has(String(option.value)) && option.state !== "failed");
+  remainingServers.sort((a, b) => Number(Boolean(audioPattern && audioPattern.test(String(b.label || "")))) - Number(Boolean(audioPattern && audioPattern.test(String(a.label || "")))));
+  const nextServer = remainingServers[0];
+  if (nextServer) {
+    const nextServerId = String(nextServer.value);
+    request.visitedServers.add(nextServerId);
+    request.pending = { server: nextServerId };
+    sendVidriftCommand({ type: "vidrift:set", server: nextServerId });
+    watchFindTimeout();
+    return;
+  }
+  cancelWatchFind();
+  setWatchFindStatus(`No advertised ${watchFindLabel()} match found on VidRift.`, "missing");
 }
 
 function populateWatchEpisodeSelects() {
@@ -219,6 +430,11 @@ function updateWatchEpisodeNav() {
 function loadWatchFrame(resumeTime = 0) {
   const item = getWatchItem();
   if (!item || !watchState.embedId) return;
+  if (watchState.source === "vidrift" && hasWatchFindPreference()) beginWatchFind();
+  else {
+    cancelWatchFind();
+    setWatchFindStatus(hasWatchFindPreference() ? "Choose Find 4K or an audio language to search VidRift." : "");
+  }
   const quality = $("#watch-quality-select").value || "1080p";
   const epSuffix = watchState.isShow
     ? watchState.isAnime
@@ -243,10 +459,11 @@ function loadWatchFrame(resumeTime = 0) {
   $("#btn-watch-fallback").textContent = `Try ${nextName}`;
   $("#btn-watch-fallback").title = `Switch to ${nextName}`;
   $("#watch-frame").title = `${sourceName} Player`;
-  // Vidy rejects sandboxed embeds. Only its fixed provider URL uses this mode.
+  // Vidy, VidRift, Vidarium, and FrameXTV reject or break under sandboxed embeds.
   const frame = $("#watch-frame");
-  if (watchState.source === "vidy") frame.removeAttribute("sandbox");
+  if (["vidy", "vidrift", "vidarium", "framextv"].includes(watchState.source)) frame.removeAttribute("sandbox");
   else frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-presentation");
+  watchState.pendingResumeTime = resumeTime > 5 ? Math.floor(resumeTime) : 0;
   $("#watch-frame").src = buildWatchUrl(item, watchState.embedId, watchState.season, watchState.episode, quality, resumeTime);
   $("#watch-sync-status").textContent = watchState.externalItem
     ? "Playing from Explore • Save to Watchlist to track progress"
@@ -518,7 +735,10 @@ async function openWatchModal(itemId, overrideSeason = null, overrideEpisode = n
 
   const savedQuality = localStorage.getItem("cinelite_quality") || "1080p";
   $("#watch-quality-select").value = savedQuality;
-  watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
+  restoreWatchFindPreferences();
+  watchState.source = hasWatchFindPreference()
+    ? "vidrift"
+    : WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
   syncWatchSourceControls();
   $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
@@ -605,7 +825,10 @@ async function openWatchForExternal(entry, providedExtras = null) {
 
   const savedQuality = localStorage.getItem("cinelite_quality") || "1080p";
   $("#watch-quality-select").value = savedQuality;
-  watchState.source = WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
+  restoreWatchFindPreferences();
+  watchState.source = hasWatchFindPreference()
+    ? "vidrift"
+    : WATCH_SOURCES[localStorage.getItem("cinelite_source")] ? localStorage.getItem("cinelite_source") : "cinelite";
   $("#watch-source-select").value = watchState.source;
   syncWatchSourceControls();
   $("#watch-episode-step-controls").classList.toggle("hidden", !isShow);
@@ -631,6 +854,7 @@ function closeWatchModal() {
     document.exitFullscreen().catch(() => {});
   }
   clearTimeout(watchState.loadTimer);
+  cancelWatchFind();
   setPlayerLoading("#watch-loading-overlay", false);
   $("#watch-modal").classList.add("hidden");
   unlockPageScroll();

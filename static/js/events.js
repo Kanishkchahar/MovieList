@@ -403,7 +403,7 @@ function initEvents() {
       $("#manual-modal").classList.add("hidden");
       unlockPageScroll();
       await loadAll();
-      switchTabImpl(created.status === "plan_to_watch" ? "watchlist" : created.category);
+      switchTabImpl(created.status === "plan_to_watch" ? "watchlist" : created.status === "watching" ? "watching" : created.category);
       showToast(`Added "${created.title}"`);
     } catch (err) {
       error.textContent = `Could not add title: ${err.message}`;
@@ -538,11 +538,36 @@ function initEvents() {
   $("#watch-frame").addEventListener("load", () => {
     clearTimeout(watchState.loadTimer);
     setPlayerLoading("#watch-loading-overlay", false);
+    if (watchState.source === "vidrift" && watchState.pendingResumeTime > 5) {
+      const frame = $("#watch-frame");
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage(
+          { type: "vidrift:resume", currentTime: watchState.pendingResumeTime },
+          VIDRIFT_ORIGIN
+        );
+      }
+      watchState.pendingResumeTime = 0;
+    }
+    if (watchState.source === "vidrift" && watchState.findRequest) {
+      sendVidriftCommand({ type: "vidrift:get-state" });
+      watchFindTimeout();
+    }
   });
   $("#btn-watch-fallback").onclick = tryFallbackSource;
   $("#btn-watch-open").onclick = openWatchExternal;
   $("#watch-source-select").onchange = (e) => {
     setWatchSource(e.target.value);
+  };
+  $("#btn-watch-find-4k").onclick = (event) => {
+    watchState.find4k = event.currentTarget.getAttribute("aria-pressed") !== "true";
+    event.currentTarget.setAttribute("aria-pressed", String(watchState.find4k));
+    localStorage.setItem("watch_find_4k", String(watchState.find4k));
+    requestWatchFind();
+  };
+  $("#watch-audio-preference").onchange = (event) => {
+    watchState.audioPreference = event.target.value;
+    localStorage.setItem("watch_audio_language", watchState.audioPreference);
+    requestWatchFind();
   };
   $("#btn-watch-episodes").onclick = () => toggleWatchEpisodePanel();
   $("#close-watch-episode-panel").onclick = () => toggleWatchEpisodePanel(false);
@@ -571,6 +596,26 @@ function initEvents() {
     }
   };
 
+  function reportExternalProgress({ currentTime, duration, progress, completed, season, episode }) {
+    if (!watchState.itemId || duration <= 0) return;
+    const pct = Number.isFinite(progress) ? progress : (currentTime / duration) * 100;
+    const isCompleted = Boolean(completed) || pct >= 95;
+    const payload = {
+      currentTime,
+      duration,
+      progress: pct,
+      completed: isCompleted,
+      season: season != null ? Number(season) : watchState.season,
+      episode: episode != null ? Number(episode) : watchState.episode,
+    };
+    const timeStr = formatDuration(currentTime);
+    const durStr = ` / ${formatDuration(duration)}`;
+    $("#watch-sync-status").textContent = isCompleted
+      ? `Completed • ${timeStr}${durStr}`
+      : `Synced • ${timeStr}${durStr} (${Math.round(pct)}%)`;
+    syncPlaybackToServer(payload, isCompleted);
+  }
+
   window.addEventListener("message", (event) => {
     if (event.origin === VIDY_ORIGIN || event.origin === "https://www.vidy.st") {
       let data = event.data;
@@ -585,25 +630,14 @@ function initEvents() {
         data = nested;
       }
       if (!data || !["timeupdate", "ended"].includes(data.event)) return;
-      const currentTime = Number(data.currentTime || 0);
-      const duration = Number(data.duration || 0);
-      if (!watchState.itemId || duration <= 0) return;
-      const progress = Number(data.progress ?? (currentTime / duration) * 100);
-      const completed = data.event === "ended" || progress >= 95;
-      const payload = {
-        currentTime,
-        duration,
-        progress,
-        completed,
-        season: data.season != null ? Number(data.season) : watchState.season,
-        episode: data.episode != null ? Number(data.episode) : watchState.episode,
-      };
-      const timeStr = formatDuration(currentTime);
-      const durStr = ` / ${formatDuration(duration)}`;
-      $("#watch-sync-status").textContent = completed
-        ? `Completed • ${timeStr}${durStr}`
-        : `Synced • ${timeStr}${durStr} (${Math.round(progress)}%)`;
-      syncPlaybackToServer(payload, completed);
+      reportExternalProgress({
+        currentTime: Number(data.currentTime || 0),
+        duration: Number(data.duration || 0),
+        progress: data.progress != null ? Number(data.progress) : undefined,
+        completed: data.event === "ended",
+        season: data.season,
+        episode: data.episode,
+      });
       return;
     }
 
@@ -617,23 +651,76 @@ function initEvents() {
         }
       }
       if (!data || typeof data !== "object") return;
-      const progressPct = Number(data.progress || 0);
-      const payload = {
+      reportExternalProgress({
         currentTime: Number(data.timestamp || 0),
         duration: Number(data.duration || 0),
-        progress: progressPct,
-        completed: progressPct >= 95,
-        season: data.season != null ? Number(data.season) : watchState.season,
-        episode: data.episode != null ? Number(data.episode) : watchState.episode,
-      };
-      if (watchState.itemId && payload.duration > 0) {
-        const pct = Math.round(progressPct);
-        const timeStr = formatDuration(payload.currentTime);
-        const durStr = ` / ${formatDuration(payload.duration)}`;
-        $("#watch-sync-status").textContent = payload.completed
-          ? `Completed • ${timeStr}${durStr}`
-          : `Synced • ${timeStr}${durStr} (${pct}%)`;
-        syncPlaybackToServer(payload, payload.completed);
+        progress: Number(data.progress || 0),
+        completed: Number(data.progress || 0) >= 95,
+        season: data.season,
+        episode: data.episode,
+      });
+      return;
+    }
+
+    if (event.origin === VIDRIFT_ORIGIN || event.origin === "https://embed.vidrift.in") {
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (event.source !== $("#watch-frame")?.contentWindow) return;
+      if (data.type === "vidrift:exit") {
+        closeWatchModal();
+        return;
+      }
+      if (data.type === "vidrift:state") {
+        inspectVidriftOptions(data);
+        return;
+      }
+      if (data.type === "vidrift:command-error" && ["quality", "audio", "source", "server"].includes(data.field)) {
+        cancelWatchFind();
+        setWatchFindStatus("This stream could not apply the requested option. Try another choice in the player.", "missing");
+        return;
+      }
+      if (data.type === "vidrift:progress" || data.type === "vidrift:ended") {
+        reportExternalProgress({
+          currentTime: Number(data.currentTime || 0),
+          duration: Number(data.duration || 0),
+          completed: data.type === "vidrift:ended",
+          season: data.season,
+          episode: data.episode,
+        });
+      }
+      return;
+    }
+
+    if (event.origin === VIDARIUM_ORIGIN) {
+      const data = event.data;
+      if (!data || data.type !== "vidarium") return;
+      if (data.event === "close") {
+        closeWatchModal();
+        return;
+      }
+      if (["time", "play", "pause", "seeked", "ended"].includes(data.event)) {
+        reportExternalProgress({
+          currentTime: Number(data.time || 0),
+          duration: Number(data.duration || 0),
+          completed: data.event === "ended",
+          season: data.season,
+          episode: data.episode,
+        });
+      }
+      return;
+    }
+
+    if (event.origin === FRAMEXTV_ORIGIN) {
+      const data = event.data;
+      if (!data || typeof data.event !== "string" || !data.event.startsWith("frameXTV:")) return;
+      if (["frameXTV:progress", "frameXTV:play", "frameXTV:pause", "frameXTV:ended"].includes(data.event)) {
+        reportExternalProgress({
+          currentTime: Number(data.currentTime || 0),
+          duration: Number(data.duration || 0),
+          completed: data.event === "frameXTV:ended",
+          season: data.season,
+          episode: data.episode,
+        });
       }
       return;
     }

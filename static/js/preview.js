@@ -111,7 +111,7 @@ function renderExplorePreview() {
   const region = regionNames[extras.provider_region] || extras.provider_region || "";
   const providers = extras.providers || [];
   const poster = item.poster_url
-    ? `<img class="detail-poster" role="button" tabindex="0" aria-label="View full poster" title="View full poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />`
+    ? `<img class="detail-poster" role="button" tabindex="0" aria-label="View full poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />`
     : `<div class="detail-poster"></div>`;
   const backdrop = extras.backdrop_url
     ? `<img class="detail-hero-backdrop" src="${esc(backdropUrlForDisplay(extras.backdrop_url))}" alt="" aria-hidden="true" fetchpriority="high" decoding="async" />`
@@ -142,8 +142,8 @@ function renderExplorePreview() {
             ? `<a class="provider-chip" href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(provider.access_type || "Watch")} ${esc(provider.name)}${region ? ` in ${esc(region)}` : ""}">${contents}</a>`
             : `<span class="provider-chip">${contents}</span>`;
         }).join("")
-      : `<span class="providers-empty">No streaming listings found for this region.</span>`;
-    providersRow = `<div class="detail-providers-row"><span class="providers-label">Where to watch${region ? ` · ${esc(region)}` : ""}</span>${chips}</div>`;
+      : `<span class="providers-empty">Streaming availability${region ? ` in ${esc(region)}` : ""} is not listed yet.</span>`;
+    providersRow = `<div class="detail-providers-row">${providers.length ? `<span class="providers-label">Where to watch${region ? ` · ${esc(region)}` : ""}</span>` : ""}${chips}</div>`;
   }
 
   document.title = `${item.title} | Explore | MovieList`;
@@ -187,8 +187,10 @@ function renderExplorePreview() {
         <aside class="detail-side" aria-label="Actions and where to watch">
           <button type="button" class="detail-side-watch" id="btn-preview-watch">▶ Watch</button>
           <div class="title-library-controls">
-            <button type="button" class="title-save-button" data-preview-add="plan_to_watch">+ Add to Watchlist</button>
-            <label class="title-progress-control"><span>Progress</span>
+            <div class="title-save-control"><span class="title-control-label">WATCHLIST</span>
+              <button type="button" class="title-save-button" data-preview-add="plan_to_watch">+ Add to Watchlist</button>
+            </div>
+            <label class="title-progress-control"><span>Tracking</span>
               <select id="preview-progress" aria-label="Save watching progress">
                 <option value="">Not started</option>
                 <option value="watching">Watching</option>
@@ -196,7 +198,7 @@ function renderExplorePreview() {
               </select>
             </label>
           </div>
-          <div class="detail-providers-card${providersRow ? "" : " hidden"}">
+          <div class="detail-providers-card${providersRow ? "" : " hidden"}${!extrasLoading && !providers.length ? " is-empty" : ""}">
             ${providersRow}
           </div>
         </aside>

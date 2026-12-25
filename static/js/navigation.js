@@ -4,6 +4,7 @@ function updateLibraryIntro(tab) {
     show: "Shows",
     anime_show: "Anime",
     anime_movie: "Anime",
+    watching: "Watching",
     watchlist: "Watchlist",
     franchises: "Franchises",
   };
@@ -217,6 +218,7 @@ function switchTabImpl(tab, { updateRoute = true } = {}) {
       show: "Search your shows...",
       anime_show: "Search your anime...",
       anime_movie: "Search your anime films...",
+      watching: "Search what you're watching...",
       watchlist: "Search your watchlist...",
     };
     const libSearch = $("#library-search-input");
@@ -235,8 +237,7 @@ function switchTabImpl(tab, { updateRoute = true } = {}) {
     state.sectionOnly = false;
     if ($("#genre-filter")) $("#genre-filter").value = "all";
     if ($("#verdict-filter")) $("#verdict-filter").value = "all";
-    const isShowTab = tab === "show" || tab === "anime_show";
-    $("#status-filter-group").classList.toggle("hidden", !isShowTab);
+    $("#status-filter-group").classList.add("hidden");
     $("#status-filter-group").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p.dataset.status === "not_watchlist"));
     $("#btn-pick-random").classList.toggle("hidden", tab !== "watchlist");
     renderLibrary();
@@ -252,7 +253,7 @@ function switchTab(tab, options) {
       const activeView = tab === "search" ? $("#search-view") : $("#library-view");
       if (!activeView) return;
       activeView.classList.remove("tab-view-enter");
-      const tabOrder = ["movie", "show", "anime_show", "watchlist", "franchises", "search"];
+      const tabOrder = ["movie", "show", "anime_show", "watching", "watchlist", "franchises", "search"];
       const oldIndex = tabOrder.indexOf(previousTab);
       const newIndex = tabOrder.indexOf(tab);
       activeView.style.setProperty("--tab-slide-x", newIndex >= oldIndex ? "22px" : "-22px");

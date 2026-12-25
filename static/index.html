@@ -66,6 +66,7 @@
           <a class="tab-btn" href="/movies" data-tab="movie">Movies</a>
           <a class="tab-btn" href="/shows" data-tab="show">Shows</a>
           <a class="tab-btn" href="/anime" data-tab="anime_show">Anime</a>
+          <a class="tab-btn" href="/watching" data-tab="watching">Watching</a>
           <a class="tab-btn" href="/watchlist" data-tab="watchlist">Watchlist</a>
           <a class="tab-btn" href="/franchises" data-tab="franchises">Franchises</a>
           <a class="tab-btn" href="/explore" data-tab="search">Explore</a>
@@ -395,9 +396,30 @@
                 <option value="cinelite">CineLite</option>
                 <option value="videasy">Videasy</option>
                 <option value="vidy">Vidy</option>
+                <option value="vidrift">VidRift</option>
+                <option value="vidarium">Vidarium</option>
+                <option value="framextv">FrameXTV</option>
               </select>
               <span class="select-chevron" aria-hidden="true"></span>
             </span>
+            <div class="watch-find-row">
+              <div class="watch-find-controls" aria-label="Find a stream by quality and audio language">
+                <button type="button" class="trailer-player-action" id="btn-watch-find-4k" aria-pressed="false" title="Find a stream with a 4K option">Find 4K</button>
+                <span class="select-shell watch-select-shell">
+                  <select id="watch-audio-preference" class="watch-select" aria-label="Preferred audio language" title="Find audio language">
+                    <option value="auto">Any audio</option>
+                    <option value="hi">Hindi</option>
+                    <option value="en">English</option>
+                    <option value="ta">Tamil</option>
+                    <option value="te">Telugu</option>
+                    <option value="ml">Malayalam</option>
+                    <option value="ja">Japanese</option>
+                  </select>
+                  <span class="select-chevron" aria-hidden="true"></span>
+                </span>
+              </div>
+              <span id="watch-find-status" class="watch-find-status" role="status" aria-live="polite"></span>
+            </div>
             <div class="watch-episode-step-controls hidden" id="watch-episode-step-controls">
               <button type="button" class="trailer-player-action" id="btn-watch-prev-ep" title="Previous episode ([)">‹ Prev</button>
               <span class="select-shell watch-select-shell" id="watch-season-shell">

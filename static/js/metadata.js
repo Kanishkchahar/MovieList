@@ -30,6 +30,7 @@ function applyTitleBackdrop(backdropUrl, pageType, pageId) {
   if (pageType === "detail" && (state.page !== "detail" || state.detailId !== pageId)) return;
   if (pageType === "explore" && (state.page !== "explore-detail" || String(state.previewItem?.external_id) !== String(pageId))) return;
   const hero = document.querySelector(pageType === "detail" ? "#detail-hero" : "#explore-hero");
+  if (pageType === "detail" && hero?.dataset.backdropGalleryReady === "true") return;
   const heroMedia = hero?.querySelector(".detail-hero-media");
   const detailBody = $("#detail-page-body");
   const safeUrl = safeExternalHref(backdropUrl);
@@ -45,6 +46,91 @@ function applyTitleBackdrop(backdropUrl, pageType, pageId) {
     heroMedia.prepend(backdrop);
   }
   configureBackdropImage(backdrop, safeUrl);
+}
+
+let detailBackdropSlideshow = null;
+
+function stopDetailBackdropSlideshow() {
+  if (detailBackdropSlideshow?.timer) clearInterval(detailBackdropSlideshow.timer);
+  if (detailBackdropSlideshow) detailBackdropSlideshow.request += 1;
+  detailBackdropSlideshow = null;
+}
+
+function showDetailBackdropSlide(gallery, index) {
+  const { hero, itemId, urls } = gallery;
+  if (state.page !== "detail" || state.detailId !== itemId || !hero.isConnected) return;
+  const nextIndex = (index + urls.length) % urls.length;
+  if (nextIndex === gallery.index && hero.querySelector(".detail-hero-backdrop")) return;
+  const safeUrl = safeExternalHref(urls[nextIndex]);
+  if (!safeUrl) return;
+  const request = ++gallery.request;
+  const source = backdropUrlForDisplay(safeUrl);
+  const preload = new Image();
+  preload.onload = () => {
+    if (detailBackdropSlideshow !== gallery || request !== gallery.request || !hero.isConnected) return;
+    const media = hero.querySelector(".detail-hero-media");
+    if (!media) return;
+    const incoming = document.createElement("img");
+    incoming.className = "detail-hero-backdrop backdrop-slide-incoming";
+    incoming.alt = "";
+    incoming.setAttribute("aria-hidden", "true");
+    incoming.dataset.backdropSource = safeUrl;
+    incoming.src = source;
+    const outgoing = [...media.querySelectorAll(".detail-hero-backdrop")];
+    media.prepend(incoming);
+    requestAnimationFrame(() => incoming.classList.add("backdrop-slide-visible"));
+    setTimeout(() => {
+      if (incoming.isConnected) {
+        incoming.classList.remove("backdrop-slide-incoming", "backdrop-slide-visible");
+        outgoing.forEach((image) => image.remove());
+      }
+    }, 600);
+    gallery.index = nextIndex;
+    hero.style.setProperty("--detail-glow-image", `url("${posterUrlForSize(safeUrl, "w780")}")`);
+    $("#detail-page-body").style.setProperty("--detail-backdrop-image", `url("${posterUrlForSize(safeUrl, "w780")}")`);
+    const count = hero.querySelector("#backdrop-slide-count");
+    if (count) count.textContent = `${nextIndex + 1} / ${urls.length}`;
+  };
+  preload.onerror = () => { if (gallery.request === request) gallery.request += 1; };
+  preload.src = source;
+}
+
+function loadDetailBackdropGallery(item) {
+  const hero = $("#detail-hero");
+  if (!hero) return;
+  api(`/api/items/${item.id}/backdrops`).then((data) => {
+    if (state.page !== "detail" || state.detailId !== item.id || !hero.isConnected) return;
+    const urls = [...new Set((Array.isArray(data.backdrops) ? data.backdrops : []).filter(safeExternalHref))];
+    if (urls.length < 2) return;
+    const controls = hero.querySelector("#backdrop-slideshow-controls");
+    if (!controls) return;
+    stopDetailBackdropSlideshow();
+    const gallery = { hero, itemId: item.id, urls, index: 0, request: 0, timer: null, paused: window.matchMedia("(prefers-reduced-motion: reduce)").matches };
+    detailBackdropSlideshow = gallery;
+    applyTitleBackdrop(urls[0], "detail", item.id);
+    hero.dataset.backdropGalleryReady = "true";
+    controls.classList.remove("hidden");
+    hero.querySelector("#backdrop-slide-count").textContent = `1 / ${urls.length}`;
+    const toggle = hero.querySelector("#backdrop-slide-toggle");
+    const updateToggle = () => {
+      toggle.textContent = gallery.paused ? "▶" : "Ⅱ";
+      toggle.setAttribute("aria-label", gallery.paused ? "Play backdrop slideshow" : "Pause backdrop slideshow");
+      toggle.setAttribute("aria-pressed", String(gallery.paused));
+    };
+    updateToggle();
+    hero.querySelector("#backdrop-slide-prev").onclick = () => showDetailBackdropSlide(gallery, gallery.index - 1);
+    hero.querySelector("#backdrop-slide-next").onclick = () => showDetailBackdropSlide(gallery, gallery.index + 1);
+    toggle.onclick = () => { gallery.paused = !gallery.paused; updateToggle(); };
+    gallery.timer = setInterval(() => {
+      if (state.page !== "detail" || state.detailId !== item.id || !hero.isConnected) {
+        stopDetailBackdropSlideshow();
+        return;
+      }
+      if (!gallery.paused && !document.hidden && hero.dataset.trailerPlaying !== "true") {
+        showDetailBackdropSlide(gallery, gallery.index + 1);
+      }
+    }, 8000);
+  }).catch(() => {});
 }
 
 function loadDetailBackdrop(item) {
@@ -149,7 +235,9 @@ async function loadDetailExtras(item) {
     const regionNames = { IN: "India", US: "United States", GB: "United Kingdom" };
     const regionName = regionNames[extras.provider_region] || extras.provider_region;
     const providerList = extras.providers || [];
-    providersEl.innerHTML = `<span class="providers-label">Where to watch${regionName ? ` · ${esc(regionName)}` : ""}</span>` +
+    providersEl.innerHTML = (providerList.length
+        ? `<span class="providers-label">Where to watch${regionName ? ` · ${esc(regionName)}` : ""}</span>`
+        : "") +
       (providerList.length
         ? providerList.map((p) => {
             const url = safeExternalHref(p.url || extras.provider_link);
@@ -158,10 +246,13 @@ async function loadDetailExtras(item) {
               ? `<a class="provider-chip" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.access_type || "Watch")} ${esc(p.name)}${regionName ? ` in ${esc(regionName)}` : ""}">${content}</a>`
               : `<span class="provider-chip">${content}</span>`;
           }).join("")
-        : `<span class="providers-empty">No streaming listings found for this region.</span>`);
+        : `<span class="providers-empty">Streaming availability${regionName ? ` in ${esc(regionName)}` : ""} is not listed yet.</span>`);
     providersEl.classList.remove("hidden");
     const providersCard = providersEl.closest(".detail-providers-card");
-    if (providersCard) providersCard.classList.remove("hidden");
+    if (providersCard) {
+      providersCard.classList.remove("hidden");
+      providersCard.classList.toggle("is-empty", providerList.length === 0);
+    }
   }
 
   const castEl = $("#detail-cast-section");
