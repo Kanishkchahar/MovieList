@@ -1,0 +1,131 @@
+/* Enhanced controls share a single, viewport-clamped menu. */
+select[data-compact-select],
+button.compact-select-trigger[hidden],
+button.compact-select-trigger + .select-chevron,
+.compact-select-menu[hidden],
+.compact-select-menu input[hidden] { display: none !important; }
+
+button.compact-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: var(--select-width, 100%);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--select-height, 34px);
+  box-sizing: border-box;
+  padding: 3px 9px;
+  border: 1px solid #4b3e57;
+  border-radius: 7px;
+  background: #15101c;
+  color: #ebdfef;
+  font: 500 13px/1.25 "Inter", system-ui, sans-serif;
+  text-align: start;
+  cursor: pointer;
+}
+.compact-select-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-select-trigger::after {
+  content: "";
+  flex: 0 0 6px;
+  block-size: 6px;
+  margin-inline: 1px 2px;
+  border: solid #bca8ce;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.compact-select-trigger[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
+button.compact-select-trigger:is(:hover, [aria-expanded="true"]) { border-color: #7c6590; background: #21182b; }
+button.compact-select-trigger:disabled { cursor: default; opacity: .55; }
+body :is(.main-content, .modal-card) button.compact-select-trigger:focus-visible {
+  outline: 1px solid #c19ce9 !important;
+  outline-offset: 2px;
+}
+
+.compact-toolbar .browse-sort .compact-select-trigger { --select-width: 124px; --select-height: 36px; }
+.compact-toolbar .browse-sort:has(#timeline-year) .compact-select-trigger { --select-width: 100px; }
+.franchise-year-range { width: 124px; }
+.form-stack .compact-select-trigger { --select-height: 36px; }
+#watch-modal .compact-select-trigger { --select-height: var(--watch-control-height); font-size: 12px; }
+#watch-modal [data-select-for="watch-season-select"] { --select-width: 60px; }
+#watch-modal [data-select-for="watch-episode-select"] { --select-width: 70px; }
+#watch-modal [data-select-for="watch-source-select"] { --select-width: 101px; }
+#watch-modal [data-select-for="watch-audio-preference"] { --select-width: 105px; }
+#watch-modal [data-select-for="watch-quality-select"] { --select-width: 82px; }
+
+.compact-select-menu {
+  position: fixed;
+  z-index: 500;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  max-width: calc(100vw - 16px);
+  margin: 0;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid #554461;
+  border-radius: 8px;
+  background: #1a1422;
+  box-shadow: 0 7px 20px #08060c91;
+  color: #eee5f4;
+  color-scheme: dark;
+  font: 500 13px/1.25 "Inter", system-ui, sans-serif;
+}
+.compact-select-menu input {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 3px 7px;
+  border: 1px solid #51435d;
+  border-radius: 5px;
+  background: #110d18;
+  color: inherit;
+  font: inherit;
+}
+.compact-select-menu input:focus-visible { outline: 1px solid #ad8ccd; outline-offset: -1px; }
+.compact-select-options {
+  display: grid;
+  gap: 1px;
+  min-height: 0;
+  max-height: min(142px, 34dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #726181 transparent;
+}
+.compact-select-options > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 24px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.compact-select-options > button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-select-options > button[aria-selected="true"] { background: #352644; color: #f3e5ff; }
+.compact-select-options > button[aria-selected="true"]::after { content: "✓"; color: #d5b9ed; font-size: 11px; }
+.compact-select-options > button:enabled:is(:hover, :focus-visible) { background: #41304e; }
+.compact-select-options > button:focus-visible { outline: 1px solid #b794d1; outline-offset: -1px; }
+.compact-select-options > button:disabled { opacity: .5; cursor: default; }
+.compact-select-options > p { margin: 0; padding: 6px; color: #c3b6cb; }
+
+@media (max-width: 520px) {
+  .compact-toolbar .browse-sort .compact-select-trigger { --select-width: clamp(88px, 26vw, 112px); }
+  #watch-modal [data-select-for="watch-source-select"] { --select-width: 93px; }
+}
+@media (pointer: coarse) {
+  .compact-select-menu input { font-size: 16px; }
+  .compact-select-options > button { min-height: 29px; }
+}

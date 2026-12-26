@@ -9,7 +9,7 @@ function renderDetailPage(id) {
     }
     document.title = `Title not found | MovieList`;
     $("#detail-page-body").innerHTML = `
-      <div class="detail-not-found"><h1>Title not found</h1><p>It may have been removed from your library.</p></div>
+      <div class="detail-not-found"><h1>Title not found</h1><p>It may have been removed from your library.</p><a class="btn" href="/movies">Back to library</a></div>
     `;
     return;
   }
@@ -86,7 +86,7 @@ function renderDetailPage(id) {
           <div class="detail-cols">
       <div class="detail-main-col">
         <div class="detail-head">
-          ${item.poster_url ? `<img class="detail-poster" role="button" tabindex="0" aria-label="View full poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<div class="detail-poster"></div>`}
+          ${item.poster_url ? `<img class="detail-poster" role="button" tabindex="0" aria-label="View full poster" src="${esc(posterUrlForSize(item.poster_url, "w500"))}" alt="" fetchpriority="high" decoding="async" data-poster-title="${esc(item.title)}" data-poster-category="${esc(CATEGORY_LABELS[item.category] || "Title")}" data-poster-year="${esc(item.year || "")}" />` : `<button type="button" class="detail-poster poster-fallback" aria-label="Choose a poster">Add poster</button>`}
           <div class="detail-hero-info">
             <div class="detail-meta" id="detail-meta-line">
               <span>${esc(CATEGORY_LABELS[item.category])}</span>
@@ -107,17 +107,17 @@ function renderDetailPage(id) {
       </div>
       <aside class="detail-side" aria-label="Actions and where to watch">
         <section class="detail-side-card detail-actions-card" aria-label="Watch and library actions">
-          <button type="button" class="detail-side-watch" id="btn-watch-now">${item.playback_time > 10 ? `▶ Resume (${formatDuration(item.playback_time)})` : "▶ Watch"}</button>
+          ${hasPlaybackCatalog(item) ? `<button type="button" class="detail-side-watch" id="btn-watch-now">${watchActionLabel(item)}</button>`
+            : '<p class="detail-playback-note">Playback needs a matching catalog title.</p>'}
           <div class="title-library-controls">
-            <div class="title-save-control"><span class="title-control-label">WATCHLIST</span>
-              <button type="button" class="title-save-button" data-status-val="plan_to_watch" aria-pressed="${item.status === 'plan_to_watch'}">${item.status === "plan_to_watch" ? "✓ Saved" : "+ Add to Watchlist"}</button>
-            </div>
             <label class="title-progress-control"><span>Tracking</span>
               <select id="detail-status" aria-label="Watching progress">
                 ${[["none","Not started"],["plan_to_watch","Watchlist"],["watching","Watching"],["completed","Watched"]].map(([value,label]) => `<option value="${value}"${item.status === value ? " selected" : ""}>${label}</option>`).join("")}
               </select>
             </label>
+            <button type="button" class="btn btn-ghost" id="btn-edit-title">Edit title</button>
           </div>
+          <span id="detail-save-state" class="detail-save-state" role="status"></span>
         </section>
         <div class="detail-providers-card hidden">
           <div class="detail-providers-row hidden" id="detail-providers"></div>
@@ -130,6 +130,7 @@ function renderDetailPage(id) {
     </div>
   `;
 
+  $("#btn-edit-title").onclick = () => openTitleForm(item);
   const watchNowBtn = $("#btn-watch-now");
   if (watchNowBtn) watchNowBtn.onclick = () => openWatchModal(item.id);
 
@@ -159,7 +160,7 @@ function renderDetailPage(id) {
   }
 
   let selectedVerdict = item.verdict;
-  let workingSeasons = JSON.parse(JSON.stringify(item.seasons_data || []));
+  let workingSeasons = structuredClone(item.seasons_data || []);
   let saveTimer = null;
   const saveStateEl = $("#detail-save-state");
 
@@ -170,49 +171,35 @@ function renderDetailPage(id) {
     }
   };
 
-  const autoSaveDetail = async () => {
+  let latestSave = 0;
+  const autoSaveDetail = async (changes) => {
+    const save = ++latestSave;
     clearTimeout(saveTimer);
     setSaveIndicator("Saving…", "is-saving");
-    const statusVal = $("#detail-status").value;
-    let currentSeason = item.current_season;
-    let currentEpisode = item.current_episode;
-    if (workingSeasons.length > 0) {
-      const active = workingSeasons.find((s) => s.watched_episodes < s.total_episodes) || workingSeasons[workingSeasons.length - 1];
-      currentSeason = active.season;
-      currentEpisode = active.watched_episodes;
-    }
-
     try {
-      const updated = await api(`/api/items/${item.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          status: statusVal,
-          verdict: selectedVerdict,
-          notes: item.notes || null,
-          seasons_data: workingSeasons,
-          current_season: currentSeason,
-          current_episode: currentEpisode,
-        }),
+      const updated = await queueWatchWrite(item.id, async () => {
+        const updated = await api(`/api/items/${item.id}`, {method: "PATCH", body: JSON.stringify(changes)});
+        const index = state.items.findIndex(entry => entry.id === item.id);
+        if (index !== -1) state.items[index] = updated;
+        return updated;
       });
-      const idx = state.items.findIndex((i) => i.id === item.id);
-      if (idx !== -1) state.items[idx] = updated;
-      workingSeasons = JSON.parse(JSON.stringify(updated.seasons_data || []));
-      refreshSeasonRows();
-      state.detailReturnTab = statusVal === "plan_to_watch" ? "watchlist" : statusVal === "watching" ? "watching" : item.category;
-      state.tab = state.detailReturnTab;
-      localStorage.setItem("ml_tab", state.tab);
-      history.replaceState({ ...(history.state || {}), returnTab: state.detailReturnTab }, "", location.href);
       renderCounts();
-      renderContinueWatching();
-      api("/api/stats").then((stats) => {
-        state.stats = stats;
-        renderStats();
-      }).catch(() => {});
+      api("/api/stats").then(stats => { state.stats = stats; renderStats(); }).catch(() => {});
+      if (save !== latestSave || !saveStateEl?.isConnected) return;
+      workingSeasons = structuredClone(updated.seasons_data || []);
+      setCompactSelectValue(statusInput, updated.status);
+      refreshSeasonRows();
       setSaveIndicator("Saved", "is-saved");
       saveTimer = setTimeout(() => setSaveIndicator(""), 1600);
     } catch (err) {
+      if (save !== latestSave || !saveStateEl?.isConnected) return;
+      const current = state.items.find(entry => entry.id === item.id) || item;
+      workingSeasons = structuredClone(current.seasons_data || []);
+      setCompactSelectValue(statusInput, current.status);
+      selectedVerdict = current.verdict;
+      refreshSeasonRows();
       setSaveIndicator("Save failed", "is-error");
-      showToast(`Could not save changes: ${err.message}`);
+      showToast("Could not save changes: " + err.message);
     }
   };
 
@@ -221,26 +208,12 @@ function renderDetailPage(id) {
     getVerdict: () => selectedVerdict,
     onSelect: (verdict) => {
       selectedVerdict = selectedVerdict === verdict ? null : verdict;
-      autoSaveDetail();
+      autoSaveDetail({ verdict: selectedVerdict });
     },
   });
 
   const statusInput = $("#detail-status");
-  const saveButton = $("#detail-page-body").querySelector("[data-status-val]");
-  const syncStatusButtons = (status) => {
-    statusInput.value = status;
-    const saved = status === "plan_to_watch";
-    saveButton.textContent = saved ? "✓ Saved" : "+ Add to Watchlist";
-    saveButton.setAttribute("aria-pressed", String(saved));
-  };
-  statusInput.addEventListener("change", () => {
-    syncStatusButtons(statusInput.value);
-    autoSaveDetail();
-  });
-  saveButton.addEventListener("click", () => {
-    syncStatusButtons(statusInput.value === "plan_to_watch" ? "none" : "plan_to_watch");
-    autoSaveDetail();
-  });
+  statusInput.addEventListener("change", () => autoSaveDetail({ status: statusInput.value }));
 
   const refreshSeasonRows = () => {
     $("#detail-page-body").querySelectorAll(".season-row").forEach((row, idx) => {
@@ -262,7 +235,7 @@ function renderDetailPage(id) {
         progress.style.setProperty("--season-progress", `${percent}%`);
         progress.setAttribute("aria-valuenow", String(s.watched_episodes));
         row.querySelectorAll("[data-episode-number]").forEach((episode) => {
-          const watched = Number(episode.dataset.episodeNumber) <= Number(s.watched_episodes);
+          const watched = episodeIsWatched(s, Number(episode.dataset.episodeNumber));
           episode.classList.toggle("is-watched", watched);
           const status = episode.querySelector(".detail-episode-state");
           if (status) status.textContent = watched ? "Watched" : "Not watched";
@@ -279,7 +252,7 @@ function renderDetailPage(id) {
       if (!s) return;
       s.watched_episodes = Math.max(0, Math.min(s.total_episodes, s.watched_episodes + delta));
       refreshSeasonRows();
-      autoSaveDetail();
+      autoSaveDetail({ season_progress: { season: s.season, watched: s.watched_episodes } });
     };
   });
 
@@ -290,7 +263,7 @@ function renderDetailPage(id) {
       if (!s) return;
       s.watched_episodes = s.total_episodes;
       refreshSeasonRows();
-      autoSaveDetail();
+      autoSaveDetail({ season_progress: { season: s.season, watched: s.watched_episodes } });
     };
   });
 

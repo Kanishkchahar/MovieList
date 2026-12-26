@@ -66,27 +66,66 @@ function onlineResultKey(item) {
   return `${item.external_source || "online"}:${item.external_id || `${item.category || "title"}:${item.title}`}`;
 }
 
+let exploreScrollObserver;
+let nextExplorePage;
+const MAX_EMPTY_EXPLORE_PAGES = 2;
+
+function canAutoLoadExplore() {
+  return state.page === "search" && state.tab === "search" && state.onlinePage > 0 &&
+    state.onlineHasMore && !state.onlineLoadingMore && !state.onlineMoreError &&
+    state.onlineEmptyPages < MAX_EMPTY_EXPLORE_PAGES;
+}
+
+function setupExplorePagination() {
+  const footer = $("#online-pagination");
+  if ("IntersectionObserver" in window) {
+    exploreScrollObserver = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting) && canAutoLoadExplore()) loadMoreOnlineResults();
+    }, { rootMargin: "0px 0px 960px 0px" });
+  }
+  $("#btn-load-more-online").onclick = () => {
+    state.onlineEmptyPages = 0;
+    loadMoreOnlineResults();
+  };
+}
+
 function updateOnlinePagination() {
+  const footer = $("#online-pagination");
   const button = $("#btn-load-more-online");
-  const status = $("#online-pagination-status");
-  if (button) button.classList.add("hidden");
-  status.textContent = state.onlineLoadingMore
-    ? "Finding more titles…"
-    : state.onlineMoreError
-      ? "Could not load the next titles. Scroll to try again."
-      : "";
-  if (!state.onlineLoadingMore && !state.onlineMoreError) {
-    requestAnimationFrame(() => state.checkOnlineSentinel?.());
+  const manual = !exploreScrollObserver || state.onlineMoreError || state.onlineEmptyPages >= MAX_EMPTY_EXPLORE_PAGES;
+  button.classList.toggle("hidden", !state.onlineHasMore);
+  button.classList.toggle("online-pagination-shortcut", !manual);
+  button.disabled = state.onlineLoadingMore;
+  button.textContent = state.onlineMoreError ? "Retry loading titles" : "Load more titles";
+
+  const finished = !state.onlineHasMore && state.onlinePage > 1 && state.onlineResults.length;
+  const message = state.onlineLoadingMore ? "Loading more titles…"
+    : state.onlineMoreError ? "Couldn’t load more titles."
+    : finished ? "You’ve reached the end of these results."
+    : state.onlineHasMore ? (manual ? "" : "Scroll for more titles") : "";
+  $("#online-pagination-status").textContent = message;
+  footer.hidden = !state.onlineHasMore && !finished;
+  exploreScrollObserver?.unobserve(footer);
+  if (exploreScrollObserver && canAutoLoadExplore()) {
+    prepareNextExplorePage();
+    exploreScrollObserver.observe(footer);
   }
 }
 
+function showCatalogNotice(message = "") {
+  $("#online-catalog-notice").hidden = !message;
+  $("#online-catalog-message").textContent = message;
+}
+
 function searchLoading(message) {
+  showCatalogNotice();
   const container = $("#online-search-results");
   state.onlineResults = [];
   state.onlinePage = 0;
   state.onlineHasMore = false;
   state.onlineLoadingMore = false;
   state.onlineMoreError = false;
+  state.onlineEmptyPages = 0;
   $("#online-search-status").textContent = message;
   container.setAttribute("aria-busy", "true");
   container.innerHTML = Array.from({ length: 12 }, () =>
@@ -125,134 +164,157 @@ function onlineResultHtml(r, idx) {
     </article>`;
 }
 
+function updateExploreResultCount(visibleCount = state.onlineResults.length) {
+  const total = state.onlineResults.length;
+  if (!total) return;
+  $("#online-search-status").textContent = visibleCount < total
+    ? `${visibleCount} of ${total} titles`
+    : `${total} ${total === 1 ? "title" : "titles"}`;
+}
+
+const EXPLORE_FILTERS = [
+  ["country", "exploreCountry", "all"],
+  ["language", "exploreLanguage", "all"],
+  ["year", "exploreYear", "all"],
+  ["sort", "exploreSort", "popular"],
+];
+
+function setExploreCategory(type) {
+  state.searchType = type;
+  document.querySelectorAll("#search-type-pills [data-search-type]").forEach(button => {
+    const selected = button.dataset.searchType === type;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+  renderLocalSearch();
+}
+
+function setupExploreFilters() {
+  for (const [filter, type, upperCase] of [["country", "region", true], ["language", "language", false]]) {
+    const names = new Intl.DisplayNames(["en"], { type, fallback: "none" });
+    const options = [];
+    for (const first of "abcdefghijklmnopqrstuvwxyz") {
+      for (const second of "abcdefghijklmnopqrstuvwxyz") {
+        const code = upperCase ? (first + second).toUpperCase() : first + second;
+        const canonical = upperCase ? new Intl.Locale(`und-${code}`).region : Intl.getCanonicalLocales(code)[0];
+        if (canonical !== code) continue;
+        const label = code === "tw" ? "Twi" : names.of(code);
+        if (label && !["ZZ", "xx"].includes(code)) options.push({ code, label });
+      }
+    }
+    options.sort((a, b) => a.label.localeCompare(b.label));
+    $(`#explore-${filter}-filter`).insertAdjacentHTML("beforeend", options.map(({ code, label }) =>
+      `<option value="${code}">${esc(label)}</option>`
+    ).join(""));
+  }
+  const latest = new Date().getFullYear() + 5;
+  const firstReleaseYear = 1878;
+  const years = Array.from({ length: latest - firstReleaseYear + 1 }, (_, i) => latest - i);
+  $("#explore-year-filter").insertAdjacentHTML("beforeend", years.map((year) =>
+    `<option value="${year}">${year}</option>`
+  ).join(""));
+
+  for (const [filter, key] of EXPLORE_FILTERS) {
+    $(`#explore-${filter}-filter`).addEventListener("change", (event) => {
+      state[key] = event.target.value;
+      applyExploreFilters(filter === "sort");
+    });
+  }
+  $("#search-type-pills").onclick = event => {
+    const button = event.target.closest("[data-search-type]");
+    if (!button || button.dataset.searchType === state.searchType) return;
+    setExploreCategory(button.dataset.searchType);
+    applyExploreFilters();
+  };
+  $("#btn-reset-explore-filters").onclick = () => {
+    for (const [filter, key, defaultValue] of EXPLORE_FILTERS) {
+      if (filter === "sort") continue;
+      state[key] = defaultValue;
+      setCompactSelectValue($(`#explore-${filter}-filter`), defaultValue);
+    }
+    setExploreCategory("all");
+    applyExploreFilters();
+    focusCompactSelect($("#explore-country-filter"));
+  };
+  $("#btn-retry-catalog").onclick = () => {
+    if ($("#global-search-input").value.trim()) runOnlineSearch();
+    else loadTrending();
+  };
+}
+
+function exploreCatalogParams() {
+  const params = new URLSearchParams();
+  for (const [filter, key, defaultValue] of EXPLORE_FILTERS) {
+    if (state[key] !== defaultValue) params.set(filter, state[key]);
+  }
+  return params;
+}
+
+function applyExploreFilters(previewSort = false) {
+  const options = exploreCatalogParams();
+  options.delete("sort");
+  const count = options.size + Number(state.searchType !== "all");
+  $("#btn-reset-explore-filters").disabled = count === 0;
+  $("#btn-explore-filters").textContent = count ? "Filters (" + count + ")" : "Filters";
+  if (!$("#global-search-input").value.trim()) loadTrending({ previewSort });
+  else runOnlineSearch();
+}
+
+function sortedExploreMatches(results, sort) {
+  if (sort === "title") results.sort((a, b) => a.item.title.localeCompare(b.item.title));
+  if (sort === "year_desc") results.sort((a, b) => (b.item.year || 0) - (a.item.year || 0) || a.item.title.localeCompare(b.item.title));
+  if (sort === "year_asc") results.sort((a, b) => (a.item.year || 9999) - (b.item.year || 9999) || a.item.title.localeCompare(b.item.title));
+  return results;
+}
+
 function renderOnlineResults(emptyMessage = "No online results found. Try another title or category.") {
   const container = $("#online-search-results");
   container.removeAttribute("aria-busy");
-  refreshExploreYearOptions();
-  const visible = state.onlineResults.map((item, index) => ({ item, index })).filter(({ item }) => {
-    const meta = state.onlineMeta.get(onlineResultKey(item)) || {};
-    const countryMatch = state.exploreCountry === "all" || (meta.country || "").split(", ").includes(state.exploreCountry);
-    const languageMatch = state.exploreLanguage === "all" || (meta.language || "").split(", ").includes(state.exploreLanguage);
-    const yearMatch = state.exploreYear === "all" || String(item.year || "") === state.exploreYear;
-    return countryMatch && languageMatch && yearMatch;
-  });
-  if (state.exploreSort === "title") visible.sort((a, b) => a.item.title.localeCompare(b.item.title));
-  if (state.exploreSort === "year_desc") visible.sort((a, b) => (b.item.year || 0) - (a.item.year || 0) || a.item.title.localeCompare(b.item.title));
-  if (state.exploreSort === "year_asc") visible.sort((a, b) => (a.item.year || 9999) - (b.item.year || 9999) || a.item.title.localeCompare(b.item.title));
-  updateExploreFilterOptions();
-  queueExploreMetadata();
-  if (visible.length === 0) {
-    container.innerHTML = state.onlineResults.length
-      ? '<div class="search-empty-state"><strong>No titles match these filters</strong><span>Try another country or language.</span></div>'
-      : '<div class="search-empty-state"><strong>' + esc(emptyMessage) + "</strong></div>";
-    updateOnlinePagination();
-    return;
+  $("#tmdb-key-hint").hidden = state.hasTmdbKey || !["all", "movie", "show"].includes(state.searchType);
+  const visible = sortedExploreMatches(
+    state.onlineResults.map((item, index) => ({ item, index })),
+    state.exploreSort,
+  );
+  updateExploreResultCount(visible.length);
+  $("#online-sort-scope").hidden = state.exploreSort === "popular" || !state.onlineHasMore || !visible.length;
+  if (!visible.length) {
+    const message = state.onlineHasMore ? "This batch has no matches. More results are available." : emptyMessage;
+    container.innerHTML = '<div class="search-empty-state"><strong>' + esc(message) + '</strong></div>';
+  } else {
+    container.innerHTML = visible.map(({ item, index }) => onlineResultHtml(item, index)).join("");
   }
-  container.innerHTML = visible.map(({ item, index }) => onlineResultHtml(item, index)).join("");
   updateOnlinePagination();
 }
 
-function refreshExploreYearOptions() {
-  const select = $("#explore-year-filter");
-  if (!select) return;
-  const allYears = [...new Set(state.onlineResults.map((item) => item.year).filter(Boolean).map(String))].sort((a, b) => Number(b) - Number(a));
-  const years = allYears.slice(0, 12);
-  if (state.exploreYear !== "all" && allYears.includes(state.exploreYear) && !years.includes(state.exploreYear)) years.push(state.exploreYear);
-  years.sort((a, b) => Number(b) - Number(a));
-  select.innerHTML = '<option value="all">All Years</option>' + years.map((year) => `<option value="${esc(year)}">${esc(year)}</option>`).join("");
-  select.value = years.includes(state.exploreYear) ? state.exploreYear : "all";
-  state.exploreYear = select.value;
-}
-
-function topExploreFilterOptions(counts, selected) {
-  const values = new Set(counts.keys());
-  if (selected && selected !== "all") values.add(selected);
-  return [...values].sort((a, b) => a.localeCompare(b));
-}
-
-let metadataTimer;
-let metadataWorkers = 0;
-let filterUpdateTimer;
-
-function queueExploreMetadata(delay = 600) {
-  clearTimeout(metadataTimer);
-  metadataTimer = setTimeout(() => {
-    while (metadataWorkers < 3 && nextMetadataItem()) loadExploreMetadata();
-  }, delay);
-}
-
-function nextMetadataItem() {
-  if (state.page !== "search") return null;
-  return state.onlineResults.find(item => {
-    const key = onlineResultKey(item);
-    return !state.onlineMeta.has(key) && !state.onlineMetaLoading.has(key);
-  });
-}
-
-async function loadExploreMetadata() {
-  metadataWorkers++;
-  try {
-    let item;
-    while ((item = nextMetadataItem())) {
-      const key = onlineResultKey(item);
-      state.onlineMetaLoading.add(key);
-      try {
-        const params = new URLSearchParams({ source: item.external_source, id: item.external_id, title: item.title, category: item.category });
-        const meta = await api("/api/explore/extras?" + params);
-        state.onlineMeta.set(key, { country: meta.country || "", language: meta.language || "" });
-      } catch {
-        state.onlineMeta.set(key, {});
-      } finally {
-        state.onlineMetaLoading.delete(key);
-      }
-      if (!filterUpdateTimer) filterUpdateTimer = setTimeout(() => {
-        filterUpdateTimer = null;
-        if (state.page !== "search") return;
-        if (state.exploreCountry !== "all" || state.exploreLanguage !== "all") renderOnlineResults();
-        else updateExploreFilterOptions();
-      }, 200);
-    }
-  } finally {
-    metadataWorkers--;
-  }
-}
-
-function updateExploreFilterOptions() {
-  const countries = new Map();
-  const languages = new Map();
-  for (const item of state.onlineResults) {
-    const meta = state.onlineMeta.get(onlineResultKey(item)) || {};
-    (meta.country || "").split(", ").filter(Boolean).forEach((value) => countries.set(value, (countries.get(value) || 0) + 1));
-    (meta.language || "").split(", ").filter(Boolean).forEach(value => languages.set(value, (languages.get(value) || 0) + 1));
-  }
-  const countrySelect = $("#explore-country-filter");
-  const languageSelect = $("#explore-language-filter");
-  const countryOptions = topExploreFilterOptions(countries, state.exploreCountry);
-  const languageOptions = topExploreFilterOptions(languages, state.exploreLanguage);
-  countrySelect.innerHTML = '<option value="all">All Countries</option>' + countryOptions.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
-  languageSelect.innerHTML = '<option value="all">All Languages</option>' + languageOptions.map((value) => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
-  countrySelect.value = countryOptions.includes(state.exploreCountry) ? state.exploreCountry : "all";
-  languageSelect.value = languageOptions.includes(state.exploreLanguage) ? state.exploreLanguage : "all";
-  state.exploreCountry = countrySelect.value;
-  state.exploreLanguage = languageSelect.value;
-}
-
-function appendOnlineResults(results, startIndex, emptyMessage) {
+function appendOnlineResults(results, startIndex) {
   const container = $("#online-search-results");
-  container.removeAttribute("aria-busy");
-  if (startIndex && state.exploreCountry === "all" && state.exploreLanguage === "all" &&
-      state.exploreYear === "all" && !["title", "year_desc", "year_asc"].includes(state.exploreSort)) {
+  if (!startIndex) {
+    renderOnlineResults();
+    return;
+  }
+
+  if (state.exploreSort === "popular") {
     container.insertAdjacentHTML("beforeend", results.map((item, offset) => onlineResultHtml(item, startIndex + offset)).join(""));
-    refreshExploreYearOptions();
-    queueExploreMetadata();
-    updateOnlinePagination();
-    return;
+  } else if (results.length) {
+    // Insert new cards into the sorted grid so existing cards keep their focus and images.
+    const sorted = sortedExploreMatches(state.onlineResults.map((item, index) => ({ item, index })), state.exploreSort);
+    let existing = container.firstElementChild;
+    let newCards = [];
+    for (const { item, index } of sorted) {
+      if (index >= startIndex) {
+        newCards.push(onlineResultHtml(item, index));
+      } else {
+        if (newCards.length) {
+          existing.insertAdjacentHTML("beforebegin", newCards.join(""));
+          newCards = [];
+        }
+        existing = existing.nextElementSibling;
+      }
+    }
+    if (newCards.length) container.insertAdjacentHTML("beforeend", newCards.join(""));
   }
-  if (startIndex === 0) {
-    renderOnlineResults(emptyMessage);
-    return;
-  }
-  renderOnlineResults(emptyMessage);
+  updateExploreResultCount();
+  $("#online-sort-scope").hidden = state.exploreSort === "popular" || !state.onlineHasMore;
 }
 
 function noResultsMessage(hasTmdbKey, type, isTrending = false) {
@@ -266,7 +328,38 @@ function noResultsMessage(hasTmdbKey, type, isTrending = false) {
     : "No results found. Try a different spelling or category.";
 }
 
-async function loadTrending() {
+function exploreSearchPage(query, type, page, params = exploreCatalogParams()) {
+  const values = new URLSearchParams(params);
+  values.set("q", query);
+  values.set("type", type);
+  values.set("page", page);
+  return "/api/search/online?" + values;
+}
+
+function exploreBrowsePage(type, page, params = exploreCatalogParams()) {
+  const query = new URLSearchParams(params);
+  query.set("type", type);
+  query.set("page", page);
+  return "/api/trending?" + query;
+}
+
+const EXPLORE_FILTERS_NOT_APPLIED = "The MovieList server didn’t apply these filters. Restart it to load the Explore update.";
+
+function requireExploreFilters(data, params) {
+  for (const [filter, value] of params) {
+    if (data.applied_filters?.[filter] !== value) throw new Error(EXPLORE_FILTERS_NOT_APPLIED);
+  }
+}
+
+function rememberExploreBrowsePage(key) {
+  state.trendingCache.set(key, {
+    results: state.onlineResults, hasTmdbKey: state.hasTmdbKey, page: state.onlinePage,
+    hasMore: state.onlineHasMore, savedAt: Date.now(),
+  });
+  if (state.trendingCache.size > 30) state.trendingCache.delete(state.trendingCache.keys().next().value);
+}
+
+async function loadTrending({ previewSort = false } = {}) {
   if (state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
   state.searchController?.abort();
   state.searchController = null;
@@ -274,43 +367,72 @@ async function loadTrending() {
   state.loadMoreController = null;
   state.onlineLoadingMore = false;
   state.onlineMoreError = false;
+  state.onlineEmptyPages = 0;
   const type = state.searchType || "all";
   const requestId = ++state.searchRequestId;
-  $("#online-section-kicker").textContent = "DISCOVER";
-  $("#online-section-title").textContent = "Trending this week";
+  const params = exploreCatalogParams();
+  const browseKey = exploreBrowsePage(type, 1, params);
+  showCatalogNotice();
+  const discover = params.size > 0;
+  $("#online-section-title").textContent = discover ? "Discover titles" : "Trending this week";
 
-  const cached = state.trendingCache[type];
-  if (cached) {
+  const cached = state.trendingCache.get(browseKey);
+  const emptyMessage = () => discover && (state.hasTmdbKey || !["all", "movie", "show"].includes(type))
+    ? "No titles match these filters."
+    : noResultsMessage(state.hasTmdbKey, type, true);
+  if (cached && Date.now() - cached.savedAt < SEARCH_CACHE_TTL_MS) {
+    state.trendingCache.delete(browseKey);
+    state.trendingCache.set(browseKey, cached);
     state.onlineResults = cached.results;
     state.hasTmdbKey = cached.hasTmdbKey;
     state.onlinePage = cached.page || 1;
     state.onlineHasMore = Boolean(cached.hasMore);
-    $("#online-search-status").textContent = state.onlineResults.length ? `${state.onlineResults.length} popular titles` : "";
-    $("#tmdb-key-hint").textContent = state.hasTmdbKey
-      ? "Search powered by TMDB and Tenrai."
-      : "Anime search uses Tenrai. Add a TMDB key in Settings for movies and shows.";
-    renderOnlineResults(noResultsMessage(state.hasTmdbKey, type, true));
+    $("#online-search-status").textContent = state.onlineResults.length ? "" : "0 titles";
+    renderOnlineResults(emptyMessage());
     return;
   }
 
-  searchLoading("Loading popular titles...");
+  const controller = new AbortController();
+  state.searchController = controller;
+  const showingPreview = previewSort && state.onlineResults.length > 0;
+  if (showingPreview) {
+    state.onlineHasMore = false;
+    renderOnlineResults();
+    $("#online-search-status").textContent = "Updating catalog order…";
+    $("#online-search-results").setAttribute("aria-busy", "true");
+  } else {
+    searchLoading(discover ? "Applying filters…" : "Loading popular titles…");
+  }
   try {
-    const data = await api("/api/trending?type=" + encodeURIComponent(type) + "&page=1");
-        if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
+    const data = await api(browseKey, { signal: controller.signal });
+    if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim()) return;
+    requireExploreFilters(data, params);
     state.onlineResults = data.results || [];
     state.hasTmdbKey = data.has_tmdb_key;
     state.onlinePage = data.page || 1;
     state.onlineHasMore = Boolean(data.has_more);
-    state.trendingCache[type] = { results: state.onlineResults, hasTmdbKey: state.hasTmdbKey, page: state.onlinePage, hasMore: state.onlineHasMore };
-    $("#tmdb-key-hint").textContent = state.hasTmdbKey
-      ? "Search powered by TMDB and Tenrai."
-      : "Anime search uses Tenrai. Add a TMDB key in Settings for movies and shows.";
-    $("#online-search-status").textContent = state.onlineResults.length ? `${state.onlineResults.length} popular titles` : "";
-    renderOnlineResults(noResultsMessage(state.hasTmdbKey, type, true));
-  } catch {
-    if (requestId !== state.searchRequestId) return;
-    $("#online-search-status").textContent = "Could not load popular titles";
-    renderOnlineResults("Popular titles are unavailable right now. Search for a title above to try again.");
+    if (data.unavailable?.length) showCatalogNotice("Some catalogs could not load: " + data.unavailable.join(", ") + ".");
+    else if (state.onlineResults.length) rememberExploreBrowsePage(browseKey);
+    $("#online-search-status").textContent = state.onlineResults.length ? "" : "0 titles";
+    renderOnlineResults(emptyMessage());
+  } catch (error) {
+    if (controller.signal.aborted || requestId !== state.searchRequestId) return;
+    if (error.message === EXPLORE_FILTERS_NOT_APPLIED) {
+      state.onlineResults = [];
+      state.onlinePage = 0;
+      state.onlineHasMore = false;
+      $("#online-search-status").textContent = "Filters unavailable";
+      renderOnlineResults(EXPLORE_FILTERS_NOT_APPLIED);
+      return;
+    }
+    if (showingPreview) {
+      $("#online-search-results").removeAttribute("aria-busy");
+      $("#online-search-status").textContent = "Couldn’t refresh order. Showing loaded titles.";
+    } else {
+      $("#online-search-status").textContent = "Could not load titles";
+      renderOnlineResults("Explore is unavailable right now.");
+      showCatalogNotice("Try the same filters again.");
+    }
   }
 }
 
@@ -318,6 +440,7 @@ async function runOnlineSearch() {
   if (state.tab !== "search" || state.page !== "search") return;
   const q = $("#global-search-input").value.trim();
   if (!q) return loadTrending();
+  showCatalogNotice();
 
   if (q.length < 2) {
     state.searchRequestId++;
@@ -339,7 +462,8 @@ async function runOnlineSearch() {
   rememberRecentSearch(q);
 
   const type = state.searchType || "all";
-  const cacheKey = `${type}:${q.toLocaleLowerCase().replace(/\s+/g, " ")}`;
+  const params = exploreCatalogParams();
+  const cacheKey = exploreSearchPage(q, type, 1, params);
   const requestId = ++state.searchRequestId;
   state.searchController?.abort();
   state.searchController = null;
@@ -349,17 +473,14 @@ async function runOnlineSearch() {
   state.onlineHasMore = false;
   state.onlineLoadingMore = false;
   state.onlineMoreError = false;
+  state.onlineEmptyPages = 0;
   const cached = state.searchCache.get(cacheKey);
   if (cached && Date.now() - cached.savedAt < cached.ttlMs) {
     state.onlineResults = cached.results;
     state.hasTmdbKey = cached.hasTmdbKey;
     state.onlinePage = cached.page || 1;
     state.onlineHasMore = Boolean(cached.hasMore);
-    $("#online-section-kicker").textContent = "MATCHING TITLES";
     $("#online-section-title").textContent = "Online results";
-    $("#tmdb-key-hint").textContent = state.hasTmdbKey
-      ? "Search powered by TMDB and Tenrai. Shows include episode details when available."
-      : "Anime search uses Tenrai. Add a TMDB key in Settings to search movies and shows.";
     $("#online-search-status").textContent = `${state.onlineResults.length} results`;
     renderOnlineResults(noResultsMessage(state.hasTmdbKey, type));
     return;
@@ -368,12 +489,12 @@ async function runOnlineSearch() {
   const controller = new AbortController();
   state.searchController = controller;
   renderLocalSearch();
-  $("#online-section-kicker").textContent = "MATCHING TITLES";
   $("#online-section-title").textContent = "Online results";
   searchLoading("Searching TMDB and Tenrai...");
   try {
-    const data = await api("/api/search/online?q=" + encodeURIComponent(q) + "&type=" + encodeURIComponent(type) + "&page=1", { signal: controller.signal });
+    const data = await api(cacheKey, { signal: controller.signal });
     if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim() !== q) return;
+    requireExploreFilters(data, params);
     state.onlineResults = data.results || [];
     state.hasTmdbKey = data.has_tmdb_key;
     state.onlinePage = data.page || 1;
@@ -387,53 +508,71 @@ async function runOnlineSearch() {
       ttlMs: state.onlineResults.length ? SEARCH_CACHE_TTL_MS : EMPTY_SEARCH_CACHE_TTL_MS,
     });
     if (state.searchCache.size > 40) state.searchCache.delete(state.searchCache.keys().next().value);
-    $("#tmdb-key-hint").textContent = data.has_tmdb_key
-      ? "Search powered by TMDB and Tenrai. Shows include episode details when available."
-      : "Anime search uses Tenrai. Add a TMDB key in Settings to search movies and shows.";
     $("#online-search-status").textContent = state.onlineResults.length + (state.onlineResults.length === 1 ? " result" : " results");
     renderOnlineResults(noResultsMessage(state.hasTmdbKey, type));
   } catch (err) {
     if (controller.signal.aborted || requestId !== state.searchRequestId) return;
     $("#online-search-status").textContent = "Search failed: " + err.message;
-    renderOnlineResults("Search is unavailable right now. Please try again.");
+    renderOnlineResults("Search is unavailable right now.");
+    showCatalogNotice("Try the same search again.");
   }
 }
 
-async function loadMoreOnlineResults() {
-  if (!state.onlineHasMore || state.onlineLoadingMore || state.onlineResults.length === 0 || state.tab !== "search" || state.page !== "search") return;
-  const query = $("#global-search-input").value.trim();
+function prepareNextExplorePage() {
   const page = state.onlinePage + 1;
   const requestId = state.searchRequestId;
+  if (nextExplorePage?.page === page && nextExplorePage.requestId === requestId &&
+      nextExplorePage.controller === state.loadMoreController) {
+    return nextExplorePage;
+  }
+
+  const query = $("#global-search-input").value.trim();
   const type = state.searchType || "all";
+  const params = exploreCatalogParams();
+  const url = query ? exploreSearchPage(query, type, page, params) : exploreBrowsePage(type, page, params);
   const controller = new AbortController();
+  // Keep one page ready without changing the grid or announcing background loading.
+  const response = api(url, { signal: controller.signal }).then(data => ({ data }), error => ({ error }));
   state.loadMoreController = controller;
+  nextExplorePage = { page, requestId, query, type, params, controller, response };
+  return nextExplorePage;
+}
+
+async function loadMoreOnlineResults() {
+  if (!state.onlineHasMore || state.onlineLoadingMore || state.tab !== "search" || state.page !== "search") return;
+  const { page, requestId, query, type, params, controller, response } = prepareNextExplorePage();
   state.onlineLoadingMore = true;
   state.onlineMoreError = false;
   updateOnlinePagination();
 
   try {
-    const url = query
-      ? "/api/search/online?q=" + encodeURIComponent(query) + "&type=" + encodeURIComponent(type) + "&page=" + page
-      : "/api/trending?type=" + encodeURIComponent(type) + "&page=" + page;
-    const data = await api(url, { signal: controller.signal });
-    if (requestId !== state.searchRequestId || state.tab !== "search" || state.page !== "search" || $("#global-search-input").value.trim() !== query) return;
+    const { data, error } = await response;
+    if (controller.signal.aborted || requestId !== state.searchRequestId || state.page !== "search" ||
+        $("#global-search-input").value.trim() !== query) return;
+    if (error) throw error;
+    requireExploreFilters(data, params);
 
     const existing = new Set(state.onlineResults.map(onlineResultKey));
-    const additions = (data.results || []).filter((item) => !existing.has(onlineResultKey(item)));
+    const additions = (data.results || []).filter((item) => {
+      const key = onlineResultKey(item);
+      if (existing.has(key)) return false;
+      existing.add(key);
+      return true;
+    });
     const startIndex = state.onlineResults.length;
-    state.onlineResults.push(...additions);
+    state.onlineResults = state.onlineResults.concat(additions);
     state.onlinePage = data.page || page;
-    // Stop auto-loading if the next page added nothing new.
-    state.onlineHasMore = Boolean(data.has_more) && additions.length > 0;
+    state.onlineHasMore = Boolean(data.has_more) && state.onlinePage < 500;
+    state.onlineEmptyPages = additions.length ? 0 : state.onlineEmptyPages + 1;
     state.hasTmdbKey = data.has_tmdb_key;
     state.onlineMoreError = false;
-    appendOnlineResults(additions, startIndex, noResultsMessage(state.hasTmdbKey, type, !query));
-    $("#online-search-status").textContent = query
-      ? `${state.onlineResults.length} results`
-      : `${state.onlineResults.length} popular titles`;
+    appendOnlineResults(additions, startIndex);
 
-    if (query) {
-      const cacheKey = `${type}:${query.toLocaleLowerCase().replace(/\s+/g, " ")}`;
+    if (data.unavailable?.length) {
+      showCatalogNotice("Some catalogs could not load: " + data.unavailable.join(", ") + ".");
+      if (!query) state.trendingCache.delete(exploreBrowsePage(type, 1, params));
+    } else if (query) {
+      const cacheKey = exploreSearchPage(query, type, 1, params);
       const cached = state.searchCache.get(cacheKey);
       state.searchCache.set(cacheKey, {
         ...(cached || {}),
@@ -445,48 +584,22 @@ async function loadMoreOnlineResults() {
         ttlMs: state.onlineResults.length ? SEARCH_CACHE_TTL_MS : EMPTY_SEARCH_CACHE_TTL_MS,
       });
     } else {
-      state.trendingCache[type] = {
-        results: state.onlineResults,
-        hasTmdbKey: state.hasTmdbKey,
-        page: state.onlinePage,
-        hasMore: state.onlineHasMore,
-      };
+      rememberExploreBrowsePage(exploreBrowsePage(type, 1, params));
     }
   } catch (error) {
     if (controller.signal.aborted || requestId !== state.searchRequestId) return;
-    state.onlineMoreError = true;
+    if (error.message === EXPLORE_FILTERS_NOT_APPLIED) {
+      state.onlineHasMore = false;
+      $("#online-search-status").textContent = EXPLORE_FILTERS_NOT_APPLIED;
+    } else {
+      state.onlineMoreError = true;
+    }
   } finally {
-    if (state.loadMoreController === controller) state.loadMoreController = null;
-    state.onlineLoadingMore = false;
-    updateOnlinePagination();
-    if (!state.onlineMoreError && !controller.signal.aborted) {
-      requestAnimationFrame(() => state.checkOnlineSentinel?.());
+    if (nextExplorePage?.controller === controller) nextExplorePage = null;
+    if (state.loadMoreController === controller) {
+      state.loadMoreController = null;
+      state.onlineLoadingMore = false;
+      updateOnlinePagination();
     }
   }
-}
-
-function setupOnlineInfiniteScroll() {
-  const sentinel = $("#online-scroll-sentinel");
-  if (!sentinel) return;
-  const checkSentinel = (allowRetry = false) => {
-    const view = $("#search-view");
-    if (!view || view.classList.contains("hidden")) return;
-    if (sentinel.getBoundingClientRect().top > window.innerHeight + 700) return;
-    if (state.onlineMoreError) {
-      if (!allowRetry) return;
-      state.onlineMoreError = false;
-    }
-    if (!state.onlineHasMore || state.onlineLoadingMore || state.onlineResults.length === 0) return;
-    loadMoreOnlineResults();
-  };
-  if ("IntersectionObserver" in window) {
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) checkSentinel();
-    }, { rootMargin: "700px 0px" });
-    observer.observe(sentinel);
-    state.onlineSentinelObserver = observer;
-  }
-  window.addEventListener("scroll", () => checkSentinel(true), { passive: true });
-  window.addEventListener("resize", () => checkSentinel(true), { passive: true });
-  state.checkOnlineSentinel = checkSentinel;
 }

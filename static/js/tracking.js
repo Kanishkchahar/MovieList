@@ -45,7 +45,10 @@ async function stepEpisode(id, delta) {
     await loadAll();
     if (updated.status === "completed" && prev?.status !== "completed") {
       showToast(`Completed "${updated.title}"!`, async () => {
-        await api(`/api/items/${id}/episode`, { method: "POST", body: JSON.stringify({ delta: -delta }) });
+        await api(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify({
+          status: prev.status, seasons_data: prev.seasons_data, watched_date: prev.watched_date,
+          current_season: prev.current_season, current_episode: prev.current_episode,
+        }) });
         await loadAll();
       });
     } else {
@@ -70,7 +73,10 @@ async function markWatched(id) {
       : `Cleared watched mark for "${updated.title}"`;
     showToast(message, async () => {
       if (prev) {
-        await api(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify({ status: prev.status }) });
+        await api(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify({
+          status: prev.status, seasons_data: prev.seasons_data, watched_date: prev.watched_date,
+          current_season: prev.current_season, current_episode: prev.current_episode,
+        }) });
         await loadAll();
       }
     });

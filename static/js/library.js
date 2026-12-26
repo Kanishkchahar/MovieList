@@ -1,34 +1,19 @@
 function tabCategoryList(tab) {
-  if (tab === "anime_show") return ["anime_show", "anime_movie"];
+  if (tab === "anime_show" || tab === "anime_movie") return ["anime_show", "anime_movie"];
   if (tab === "movie" || tab === "show") return [tab];
   return [];
-}
-
-function getHomeBaseItems(tab) {
-  if (tab === "watching") return state.items.filter((i) => i.status === "watching");
-  if (tab === "watchlist") return state.items.filter((i) => i.status === "plan_to_watch");
-  const cats = tabCategoryList(tab);
-  return state.items.filter((i) => cats.includes(i.category) && i.status === "completed");
 }
 
 function getTabPoolItems(tab) {
   if (tab === "watching") return state.items.filter((i) => i.status === "watching");
   if (tab === "watchlist") return state.items.filter((i) => i.status === "plan_to_watch");
   const cats = tabCategoryList(tab);
-  return state.items.filter((i) => cats.includes(i.category) && i.status === "completed");
+  return state.items.filter((i) => i.status === "completed" && cats.includes(i.category));
 }
 
 function getFilteredLibraryItems() {
-  const cats = tabCategoryList(state.tab);
-  let list = state.items.filter((item) => {
-    if (state.tab === "watching") {
-      if (item.status !== "watching") return false;
-    } else if (state.tab === "watchlist") {
-      if (item.status !== "plan_to_watch") return false;
-    } else {
-      if (!cats.includes(item.category)) return false;
-      if (item.status !== "completed" && state.rowFilter?.type !== "watchlist") return false;
-    }
+  const tabQ = (state.tabQueries[state.tab] || "").trim().toLowerCase();
+  const list = getTabPoolItems(state.tab).filter((item) => {
     if (state.rowFilter) {
       if (state.rowFilter.type === "watching" && item.status !== "watching") return false;
       if (state.rowFilter.type === "watchlist" && item.status !== "plan_to_watch") return false;
@@ -38,19 +23,18 @@ function getFilteredLibraryItems() {
         if (!p || !(p.providers || []).some((n) => n.toLowerCase() === state.rowFilter.value.toLowerCase())) return false;
       }
     }
-    if (state.statusFilter !== "not_watchlist" && item.status !== state.statusFilter) return false;
+    if (state.libraryType !== "all" && item.category !== state.libraryType) return false;
     if (state.verdictFilter !== "all") {
       if (state.verdictFilter === "unrated" && item.verdict) return false;
       if (state.verdictFilter !== "unrated" && item.verdict !== state.verdictFilter) return false;
     }
-    const tabQ = (state.tabQueries[state.tab] || "").trim().toLowerCase();
     if (tabQ) {
       const matchesTitle = item.title.toLowerCase().includes(tabQ);
-      const matchesGenre = item.genres.some((g) => g.toLowerCase().includes(tabQ));
+      const matchesGenre = (item.genres || []).some((g) => g.toLowerCase().includes(tabQ));
       if (!matchesTitle && !matchesGenre) return false;
     }
     if (state.genreFilter !== "all") {
-      if (!item.genres.some((g) => g.toLowerCase() === state.genreFilter.toLowerCase())) return false;
+      if (!(item.genres || []).some((g) => g.toLowerCase() === state.genreFilter.toLowerCase())) return false;
     }
     return true;
   });
@@ -63,27 +47,22 @@ function getFilteredLibraryItems() {
       const va = verdictOrder[a.verdict] || 9;
       const vb = verdictOrder[b.verdict] || 9;
       if (va !== vb) return va - vb;
-      return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
     }
-    return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
+    return (b.updated_at || "").localeCompare(a.updated_at || "") || b.id - a.id;
   });
 
   return list;
 }
 
 function updateGenreOptions() {
-  const baseItems = state.items.filter((item) => {
-    if (state.tab === "watching") return item.status === "watching";
-    if (state.tab === "watchlist") return item.status === "plan_to_watch";
-    return tabCategoryList(state.tab).includes(item.category) && item.status === "completed";
-  });
+  const baseItems = getTabPoolItems(state.tab);
   const genres = new Set();
   for (const item of baseItems) {
     for (const g of item.genres || []) genres.add(g);
   }
   const select = $("#genre-filter");
   const current = state.genreFilter;
-  select.innerHTML = `<option value="all">All Genres</option>` +
+  select.innerHTML = `<option value="all">All genres</option>` +
     [...genres].sort().map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
   select.value = genres.has(current) ? current : "all";
 }
@@ -173,35 +152,16 @@ function sortByRecent(list) {
   return [...list].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "") || b.id - a.id);
 }
 
-function buildHomeRows(tab) {
-  const pool = getHomeBaseItems(tab);
-  const rows = [];
-  const recent = [...pool].sort(
-    (a, b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id - a.id
-  );
-  if (recent.length) rows.push({ key: "recent", title: "All", items: recent });
-  if (tab === "watchlist" || pool.length <= 3) return rows;
-  for (const tier of [...METER_TIERS].reverse()) {
-    const items = sortByRecent(pool.filter((i) => i.verdict === tier));
-    if (items.length) rows.push({ key: `verdict:${tier}`, title: VERDICT_LABELS[tier], items });
-  }
-  const unrated = sortByRecent(pool.filter((i) => !i.verdict));
-  if (unrated.length) rows.push({ key: "verdict:unrated", title: "Unrated", items: unrated });
-  return rows;
-}
-
 function rowCardHtml(item, index = 0) {
   const isShow = item.category === "show" || item.category === "anime_show";
   const watching = isShow && item.status === "watching";
   const pct = Math.min(100, Math.round((getWatchedEps(item) / getTotalEps(item)) * 100));
   const label = CATEGORY_LABELS[item.category] || "Title";
-  const meta = [label, item.year].filter(Boolean).join(" • ");
+  const meta = [label, item.year].filter(Boolean).join(" · ");
   const poster = item.poster_url
     ? `<img class="poster-card-img" src="${esc(posterUrlForSize(item.poster_url))}" alt="" data-poster-title="${esc(item.title)}" data-poster-category="${esc(label)}" data-poster-year="${esc(item.year || "")}" loading="${index < 4 ? "eager" : "lazy"}" decoding="async" />`
     : `<div class="poster-card-fallback"><span class="poster-fallback-cat">${esc(label)}</span><span class="poster-fallback-title">${esc(item.title)}</span><span class="poster-fallback-year">${esc(item.year || "")}</span></div>`;
-  const quick = [
-    `<button type="button" class="poster-menu-item" data-watch="${item.id}">▶ Watch</button>`,
-  ];
+  const quick = hasPlaybackCatalog(item) ? [`<button type="button" class="poster-menu-item" data-watch="${item.id}">${watchActionLabel(item)}</button>`] : [];
   if (isShow && item.status !== "plan_to_watch") quick.push(`<button type="button" class="poster-menu-item" data-ep-plus="${item.id}">+1 Episode</button>`);
   if (item.status === "completed") quick.push(`<button type="button" class="poster-menu-item" data-mark-watched="${item.id}">↺ Unmark Watched</button>`);
   else quick.push(`<button type="button" class="poster-menu-item" data-mark-watched="${item.id}">✓ Mark Watched</button>`);
@@ -272,44 +232,30 @@ function ensureProviderData(items) {
   pumpProviderQueue();
 }
 
-function watchlistSpotlight(items) {
-  if (!items.length) return "";
-  const pool = [...items].sort((a, b) => a.id - b.id);
-  const today = new Date();
-  const day = Math.floor(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000);
-  const item = pool[day % pool.length];
-  const genres = (item.genres || []).slice(0, 3);
-  return `<section class="library-spotlight" aria-label="Today's watchlist pick">
-    ${item.poster_url ? `<img src="${esc(posterUrlForSize(item.poster_url))}" alt="" decoding="async">` : ""}
-    <div><small>Today's watchlist pick</small>
-    <h2 class="spotlight-title">${esc(item.title)}</h2>
-    <p>${esc(item.overview || "")}</p>
-    <div class="spotlight-actions"><button class="btn btn-primary" data-open="${item.id}">View title</button>
-    ${genres.map(genre => `<button class="btn" data-library-genre="${esc(genre)}" aria-label="Browse ${esc(genre)} titles">${esc(genre)}</button>`).join("")}
-    </div></div></section>`;
+function renderCollectionFeature(item) {
+  const isShow = item.category === "show" || item.category === "anime_show";
+  const episode = isShow ? [item.category === "show" ? "Season " + (item.current_season || 1) : "", "Episode " + (item.current_episode || 1)].filter(Boolean).join(" · ") : "";
+  const progress = Math.max(0, Math.min(100, Number(item.playback_progress) || 0));
+  return `<section class="continue-card" aria-label="Continue watching">
+    ${item.poster_url ? `<img src="${esc(posterUrlForSize(item.poster_url, "w185"))}" alt="" />` : ""}
+    <div class="continue-copy"><small>Continue watching</small><h2>${esc(item.title)}</h2>
+      ${episode ? `<span>${esc(episode)}</span>` : ""}
+      ${progress ? `<progress max="100" value="${progress}" aria-label="Playback progress"></progress>` : ""}
+    </div>
+    <div class="continue-actions">
+      <button type="button" class="btn btn-primary" data-watch="${item.id}">${watchActionLabel(item)}</button>
+      <button type="button" class="btn btn-ghost" data-open="${item.id}">View title</button>
+    </div>
+  </section>`;
 }
 
-function renderHome(container) {
-  const tab = state.tab;
-  const rows = buildHomeRows(tab);
-  container.className = "home-rows";
-  if (!rows.length) {
-    container.innerHTML = `
-      <div class="empty-state">
-        <h3>Nothing here yet</h3>
-        <p>Search TMDB or Tenrai to add titles, or add one manually.</p>
-        <button class="btn btn-primary" data-go-explore>Explore titles</button>
-      </div>
-    `;
+function renderHome(container, items) {
+  if (!items.length) {
+    container.className = "";
+    const heading = tabCategoryList(state.tab).length ? "No completed titles yet" : "Nothing here yet";
+    container.innerHTML = `<div class="empty-state"><h2>${heading}</h2><p>Explore the catalog or add a title manually.</p><button class="btn btn-primary" data-go-explore>Explore titles</button></div>`;
     return;
   }
-  container.innerHTML = `<div class="home-rows-list">${rows.map((row) => `
-    <section class="home-row" data-row="${esc(row.key)}">
-      <div class="home-row-head">
-        <h2 class="home-row-title">${esc(row.title)} <span class="row-count">${row.items.length}</span></h2>
-        <button type="button" class="home-row-seeall" data-seeall="${esc(row.key)}">See all ›</button>
-      </div>
-      <div class="poster-row home-verdict-row" role="list" tabindex="0" aria-label="${esc(row.title)} titles; scroll horizontally for more">${row.items.map((item, idx) => rowCardHtml(item, idx)).join("")}</div>
-    </section>
-  `).join("")}</div>`;
+  container.className = "poster-row";
+  container.innerHTML = items.map(rowCardHtml).join("");
 }

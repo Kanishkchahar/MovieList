@@ -21,7 +21,8 @@
     trigger = poster;
     originalUrl = item.poster_url || poster.currentSrc || "";
     image.alt = item.title + " poster";
-    image.src = posterUrlForSize(originalUrl, "original");
+    if (originalUrl) image.src = posterUrlForSize(originalUrl, "original");
+    else image.removeAttribute("src");
     picker.hidden = true;
     stage.hidden = false;
     fit();
@@ -41,9 +42,28 @@
     const current = item;
     try {
       if (!current.id) {
-        const saved = await addExternalTitle(current, "plan_to_watch", null);
-        if (!saved) throw new Error("Could not save this title");
-        current.id = current.already_in_library.id;
+        current.poster_url = url;
+        if (state.previewItem?.external_source === current.external_source &&
+            String(state.previewItem?.external_id) === String(current.external_id)) {
+          state.previewItem.poster_url = url;
+        }
+        if (dialog.open && item === current) {
+          originalUrl = url;
+          image.src = posterUrlForSize(url, "original");
+          picker.hidden = true;
+          stage.hidden = false;
+          fit();
+          const poster = document.querySelector("#detail-page .detail-poster");
+          if (poster?.tagName === "IMG") poster.src = url;
+          else if (poster) {
+            const preview = new Image();
+            preview.src = url;
+            preview.alt = "";
+            poster.replaceChildren(preview);
+          }
+          showToast("Poster selected for this preview");
+        }
+        return;
       }
       const updated = await api("/api/items/" + current.id, {method:"PATCH", body:JSON.stringify({poster_url:url})});
       const previousUrl = current.poster_url;
@@ -54,7 +74,7 @@
       for (const entry of state.onlineResults || []) {
         if (entry.external_source === current.external_source && String(entry.external_id) === String(current.external_id)) entry.poster_url = url;
       }
-      for (const data of Object.values(state.trendingCache || {})) {
+      for (const data of state.trendingCache.values()) {
         for (const entry of data.results || []) {
           if (entry.external_source === current.external_source && String(entry.external_id) === String(current.external_id)) entry.poster_url = url;
         }
@@ -88,7 +108,7 @@
         cache.set(key, choices);
       }
       if (token !== request || !dialog.open) return;
-      status.textContent = (choices.length ? "Choose artwork or upload a JPEG, PNG or WebP under 5 MB." : "No alternative artwork available. Upload a JPEG, PNG or WebP under 5 MB.") + (current.id ? "" : " Choosing artwork also adds this title to your Watchlist.");
+      status.textContent = (choices.length ? "Choose artwork or upload a JPEG, PNG or WebP under 5 MB." : "No alternative artwork available. Upload a JPEG, PNG or WebP under 5 MB.") + (current.id ? "" : " This artwork will be used if you save the title.");
       for (const choice of choices) {
         const button = document.createElement("button");
         button.type = "button";
@@ -102,7 +122,7 @@
         button.onclick = () => choosePoster(choice.url);
         grid.append(button);
       }
-    } catch (error) { if (token === request) status.textContent = error.message + " You can still upload an image." + (current.id ? "" : " Choosing artwork adds this title to your Watchlist."); }
+    } catch (error) { if (token === request) status.textContent = error.message + " You can still upload an image." + (current.id ? "" : " This artwork will be used if you save the title."); }
   }
   upload.onchange = async () => {
     const file = upload.files[0];
@@ -154,7 +174,7 @@
     trigger = null;
   });
   document.addEventListener("click", event => {
-    const poster = event.target.closest("#detail-page .detail-poster[role='button']");
+    const poster = event.target.closest("#detail-page :is(button.detail-poster, .detail-poster[role='button'])");
     if (poster) openPoster(poster);
   });
   document.addEventListener("keydown", event => {
@@ -166,7 +186,7 @@
       if (event.key === "0") fit();
       return;
     }
-    const poster = event.target.closest("#detail-page .detail-poster[role='button']");
-    if (poster && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openPoster(poster); }
+    const poster = event.target.closest("#detail-page :is(button.detail-poster, .detail-poster[role='button'])");
+    if (poster && poster.tagName !== "BUTTON" && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openPoster(poster); }
   }, true);
 })();

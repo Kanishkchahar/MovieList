@@ -305,8 +305,7 @@ h1, h2, h3, .detail-title, .explore-preview-copy h2, #library-heading, .search-h
 }
 
 /* Upgraded cinema players (Trailer + Movie/Show/Anime) */
-#trailer-modal.modal-backdrop,
-#watch-modal.modal-backdrop {
+#trailer-modal.modal-backdrop {
   background: rgba(3, 3, 5, 0.9);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);

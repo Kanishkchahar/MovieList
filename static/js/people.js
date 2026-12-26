@@ -30,6 +30,12 @@ async function renderPersonPage(personId) {
   }
   if (state.page !== "person" || state.personId !== personId) return;
 
+  if (person.originalCredits) {
+    const original = person.originalCredits;
+    Object.assign(person, {credits: original.credits, credits_page: original.page,
+      credits_has_more: original.more, credits_total: original.total});
+    delete person.originalCredits;
+  }
   document.title = `${person.name} | MovieList`;
   const credits = Array.isArray(person.credits) ? person.credits : [];
   const creditsTotal = Number(person.credits_total) || credits.length;
@@ -37,7 +43,6 @@ async function renderPersonPage(personId) {
   container.innerHTML = `
     <div class="detail-page-toolbar">
       <button type="button" class="detail-back" id="btn-person-back">← Back</button>
-      <span class="detail-save-state">${credits.length}${creditsTotal > credits.length ? ` of ${creditsTotal}` : ""} titles</span>
     </div>
     <div class="person-hero">
       ${person.profile_url
@@ -52,17 +57,65 @@ async function renderPersonPage(personId) {
     </div>
     <div class="section-header" style="margin-top:20px">
       <h2 class="section-title">Movies &amp; Shows</h2>
-      <span class="section-hint">${creditsTotal} titles</span>
+      <span id="person-credit-count" class="section-hint" role="status">${credits.length}${creditsTotal > credits.length ? " of " + creditsTotal : ""} titles</span>
+    </div>
+    <div class="browse-toolbar compact-toolbar" role="group" aria-label="Filmography search and filters">
+      <div class="browse-field browse-search browse-primary">
+        <label class="browse-field-name" for="person-credit-query">Search filmography</label>
+        <input type="search" id="person-credit-query" placeholder="Find a title">
+      </div>
+      <div class="browse-field browse-sort browse-primary">
+        <label class="browse-field-name" for="person-credit-sort">Sort by</label>
+        <span class="select-shell"><select id="person-credit-sort">
+          <option value="popular">Popularity</option><option value="newest">Newest</option><option value="title">Title A–Z</option>
+        </select><span class="select-chevron" aria-hidden="true"></span></span>
+      </div>
+      <button type="button" id="btn-person-filters" class="btn browse-filter-toggle" data-browse-filters aria-expanded="false" aria-controls="person-credit-filters">Filters</button>
+      <div class="browse-filter-panel" id="person-credit-filters" role="group" aria-label="Filmography filters" popover="manual" hidden>
+        <div class="browse-fields">
+          <div class="browse-field">
+            <label class="browse-field-name" for="person-credit-type">Type</label>
+            <span class="select-shell"><select id="person-credit-type">
+              <option value="all">All types</option><option value="movie">Movies</option><option value="show">Shows</option>
+            </select><span class="select-chevron" aria-hidden="true"></span></span>
+          </div>
+        </div>
+        <div class="browse-filter-actions">
+          <button type="button" class="browse-reset" id="btn-reset-person-filters" disabled>Clear filters</button>
+          <button type="button" class="browse-filter-done" data-close-browse-filters>Done</button>
+        </div>
+      </div>
     </div>
     <div class="poster-row" id="person-credits-grid">
       ${credits.length ? credits.map((c, idx) => externalPosterCardHtml(c, idx, "data-add-credit")).join("") : '<div class="search-empty-state"><strong>No filmography titles were returned.</strong><span>The profile may not have public movie or show credits.</span></div>'}
     </div>
-    ${person.credits_has_more ? '<div class="person-credit-load-more"><button type="button" class="btn" id="btn-load-more-person">Load more titles</button><span class="section-hint" id="person-credit-load-status" role="status" aria-live="polite"></span></div>' : ''}
+    <div class="person-credit-load-more"><button type="button" class="btn" id="btn-load-more-person"${person.credits_has_more ? "" : " hidden"}>Load more titles</button><span class="section-hint" id="person-credit-load-status" role="status"></span></div>
   `;
   $("#btn-person-back").onclick = closePersonPage;
   bindPersonCreditActions(personId);
-  const loadMoreButton = $("#btn-load-more-person");
-  if (loadMoreButton) loadMoreButton.onclick = () => loadMorePersonCredits(personId);
+  $("#btn-load-more-person").onclick = () => loadPersonCredits(personId);
+  let timer;
+  const change = () => {
+    clearTimeout(timer);
+    personCreditRequest?.abort();
+    $("#btn-load-more-person").hidden = true;
+    timer = setTimeout(() => loadPersonCredits(personId, true), 200);
+  };
+  $("#person-credit-query").addEventListener("input", change);
+  const type = $("#person-credit-type");
+  const clearFilters = $("#btn-reset-person-filters");
+  type.onchange = () => {
+    const filtered = type.value !== "all";
+    $("#btn-person-filters").textContent = filtered ? "Filters (1)" : "Filters";
+    clearFilters.disabled = !filtered;
+    change();
+  };
+  clearFilters.onclick = () => {
+    setCompactSelectValue(type, "all");
+    type.dispatchEvent(new Event("change"));
+    focusCompactSelect(type);
+  };
+  $("#person-credit-sort").onchange = change;
 }
 
 function bindPersonCreditActions(personId) {
@@ -77,43 +130,51 @@ function bindPersonCreditActions(personId) {
   });
 }
 
-async function loadMorePersonCredits(personId) {
+let personCreditRequest;
+
+async function loadPersonCredits(personId, refresh = false) {
   const person = state.personCache.get(personId);
   const button = $("#btn-load-more-person");
-  if (!person || !button || button.disabled || !person.credits_has_more) return;
-  const nextPage = (Number(person.credits_page) || 1) + 1;
+  if (state.page !== "person" || state.personId !== personId || !person || !button) return;
+  personCreditRequest?.abort();
+  const controller = new AbortController();
+  personCreditRequest = controller;
+  const nextPage = refresh ? 1 : (Number(person.credits_page) || 1) + 1;
+  const params = new URLSearchParams({
+    page: nextPage, q: $("#person-credit-query").value,
+    type: $("#person-credit-type").value, sort: $("#person-credit-sort").value,
+  });
   button.disabled = true;
-  button.textContent = "Loading titles…";
   const status = $("#person-credit-load-status");
-  if (status) status.textContent = "";
+  status.textContent = "Loading titles…";
   try {
-    const data = await api("/api/person/" + personId + "?page=" + nextPage);
-    if (state.page !== "person" || state.personId !== personId) return;
-    const startIndex = person.credits.length;
+    const data = await api("/api/person/" + personId + "?" + params, { signal: controller.signal });
+    if (controller.signal.aborted || !button.isConnected) return;
     const additions = Array.isArray(data.credits) ? data.credits : [];
-    person.credits.push(...additions);
+    const original = person.originalCredits || { credits: person.credits, page: person.credits_page,
+      more: person.credits_has_more, total: person.credits_total };
+    person.originalCredits = original;
+    person.credits = refresh ? additions : person.credits.concat(additions);
     person.credits_page = data.credits_page || nextPage;
-    person.credits_total = data.credits_total || person.credits.length;
+    person.credits_total = data.credits_total ?? person.credits.length;
     person.credits_has_more = Boolean(data.credits_has_more);
-    state.personCache.set(personId, person);
     const grid = $("#person-credits-grid");
-    if (grid && additions.length) {
-      grid.insertAdjacentHTML("beforeend", additions.map((credit, offset) => externalPosterCardHtml(credit, startIndex + offset, "data-add-credit")).join(""));
-      bindPersonCreditActions(personId);
-    }
-    const count = $("#person-page-body .detail-save-state");
-    if (count) count.textContent = person.credits.length + (person.credits_total > person.credits.length ? " of " + person.credits_total : "") + " titles";
-    if (!person.credits_has_more) {
-      button.remove();
-      if (status) status.textContent = "All " + person.credits.length + " titles loaded";
-    } else {
-      button.disabled = false;
-      button.textContent = "Load more titles";
-    }
+    grid.innerHTML = person.credits.map((credit, index) => externalPosterCardHtml(credit, index, "data-add-credit")).join("")
+      || '<p class="search-empty-state">No credits match these filters.</p>';
+    bindPersonCreditActions(personId);
+    $("#person-credit-count").textContent = person.credits.length +
+      (person.credits_total > person.credits.length ? " of " + person.credits_total : "") + " titles";
+    button.textContent = "Load more titles";
+    button.hidden = !person.credits_has_more;
+    button.onclick = () => loadPersonCredits(personId);
+    status.textContent = "";
   } catch (error) {
-    if (state.page !== "person" || state.personId !== personId) return;
-    button.disabled = false;
+    if (controller.signal.aborted || !button.isConnected) return;
+    status.textContent = "Could not load credits: " + error.message;
     button.textContent = "Try again";
-    if (status) status.textContent = "Could not load more titles: " + error.message;
+    button.hidden = false;
+    button.onclick = () => loadPersonCredits(personId, refresh);
+  } finally {
+    if (button.isConnected && !controller.signal.aborted) button.disabled = false;
   }
 }

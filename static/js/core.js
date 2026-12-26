@@ -9,7 +9,7 @@ function tabFromLocation() {
   if (path === "/anime") return "anime_show";
   if (path === "/watching") return "watching";
   if (path === "/watchlist") return "watchlist";
-  if (path === "/franchises" || (path === "/franchises/marvel-television" || path === "/franchises/dc")) return "franchises";
+  if (path === "/franchises" || path.startsWith("/franchises/")) return "franchises";
   if (path === "/explore") return "search";
   if (path === "/movies" || path === "/") return "movie";
   return null;
@@ -24,15 +24,13 @@ const state = {
   detailReturnTab: null,
   personReturnDetailId: null,
   sort: VALID_SORTS.has(localStorage.getItem("ml_sort")) ? localStorage.getItem("ml_sort") : "updated",
-  statusFilter: "not_watchlist",
+  libraryType: "all",
   verdictFilter: "all",
   genreFilter: "all",
   items: [],
   libraryLoaded: false,
   stats: null,
   onlineResults: [],
-  onlineMeta: new Map(),
-  onlineMetaLoading: new Set(),
   exploreCountry: "all",
   exploreLanguage: "all",
   exploreYear: "all",
@@ -41,11 +39,12 @@ const state = {
   onlineHasMore: false,
   onlineLoadingMore: false,
   onlineMoreError: false,
+  onlineEmptyPages: 0,
   hasTmdbKey: true,
   searchRequestId: 0,
   searchType: "all",
   tabQueries: { movie: "", show: "", anime_show: "", anime_movie: "", watching: "", watchlist: "", franchises: "" },
-  trendingCache: {},
+  trendingCache: new Map(),
   searchCache: new Map(),
   extrasCache: new Map(),
   detailSeasonCache: new Map(),
@@ -60,12 +59,10 @@ const state = {
   previewRequestId: 0,
   previewTrigger: null,
   homeView: true,
-  sectionOnly: false,
   rowFilter: null,
   providerFilter: "all",
   providerMap: new Map(),
   providerLoading: new Set(),
-  marvelTvOpen: /^\/franchises\/(?:marvel-television|dc)\/?$/.test(window.location.pathname),
 };
 
 const CATEGORY_LABELS = {
@@ -149,6 +146,30 @@ const $ = (sel) => document.querySelector(sel);
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const EMPTY_SEARCH_CACHE_TTL_MS = 45 * 1000;
 
+function openUtilityDialog(dialog, target) {
+  if (dialog.open) return;
+  dialog.classList.remove("hidden");
+  dialog.showModal();
+  lockPageScroll();
+  target?.focus({ preventScroll: true });
+}
+
+function wireUtilityDialog(dialog, close, closeAction = () => dialog.close()) {
+  close.onclick = closeAction;
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    closeAction();
+  });
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) closeAction();
+  });
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    dialog.classList.add("hidden");
+    unlockPageScroll();
+  });
+}
+
 function lockPageScroll() {
   if (state.lockedScrollY === null) {
     state.lockedScrollY = window.scrollY || window.pageYOffset || 0;
@@ -191,7 +212,7 @@ function unlockPageScroll() {
 function preventBackgroundModalScroll(event) {
   const backdrop = event.target.closest?.(".modal-backdrop:not(.hidden)");
   if (!backdrop) return;
-  const card = event.target.closest?.(".modal-card, .modal-drawer");
+  const card = event.target.closest?.(".modal-card, .modal-drawer, .compact-select-menu");
   if (!card) event.preventDefault();
 }
 
@@ -344,7 +365,7 @@ function verdictStatsMarkup() {
     ["Shows", st.shows_count ?? 0],
     ["Anime", (st.anime_shows_count || 0) + (st.anime_movies_count || 0)],
     ["Episodes", st.total_episodes_watched ?? 0],
-    ["Hours", `${st.estimated_hours ?? 0}h`],
+    ["Estimated watch time", `${st.estimated_hours ?? 0}h`],
   ].map(([label, value]) => `<div class="detail-info-item"><span class="detail-info-label">${esc(label)}</span><strong class="detail-info-value">${esc(String(value))}</strong></div>`).join("");
   return `<div class="meter-panel stats-panel" data-preview="${topKey || ""}">
     <div class="meter-head"><h3 class="meter-title">MovieList Meter</h3></div>
@@ -361,6 +382,17 @@ function renderStats() {
   const panel = $("#settings-stats");
   if (!panel) return;
   panel.innerHTML = verdictStatsMarkup();
+}
+
+function episodeIsWatched(season, number) {
+  return season?.watched_numbers?.includes(number) ?? (number <= (Number(season?.watched_episodes) || 0));
+}
+
+function firstUnwatchedEpisode(season) {
+  for (let number = 1; number <= Number(season?.total_episodes); number++) {
+    if (!episodeIsWatched(season, number)) return number;
+  }
+  return 1;
 }
 
 function getWatchedEps(item) {

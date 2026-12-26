@@ -12,11 +12,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from movielist.library import db_connection
+from movielist.library import ApiError, db_connection
 
 
 HTTP_TIMEOUT_SECONDS = 8
 SEARCH_HTTP_TIMEOUT_SECONDS = 3
+DISCOVER_HTTP_RETRY_TIMEOUT_SECONDS = 5
 METADATA_HTTP_TIMEOUT_SECONDS = 5
 USER_AGENT = "MovieListLocalApp/0.1"
 SEARCH_CACHE_TTL_SECONDS = 300
@@ -106,6 +107,8 @@ def tmdb_result(item: dict, media_kind: str) -> dict:
             else None
         ),
         "year": parse_year(date),
+        "origin_countries": item.get("origin_country") or [],
+        "original_language": item.get("original_language") or "",
         "genres": [TMDB_GENRES[g] for g in item.get("genre_ids", []) if g in TMDB_GENRES],
         "overview": item.get("overview"),
         "total_seasons": 1,
@@ -115,19 +118,40 @@ def tmdb_result(item: dict, media_kind: str) -> dict:
     }
 
 
-def tmdb_search_kind(api_key: str, query: str, media_kind: str, page: int) -> tuple[list[dict], bool]:
+def tmdb_search_kind(
+    api_key: str, query: str, media_kind: str, page: int, *,
+    country: str = "", language: str = "", year: str = "",
+) -> tuple[list[dict], bool]:
     if not api_key.strip():
         return [], False
     endpoint = "movie" if media_kind == "movie" else "tv"
-    response = request_json(
-        "https://api.themoviedb.org/3/search/" + endpoint,
-        [("api_key", api_key), ("query", query), ("include_adult", "false"), ("page", str(page))],
-        timeout=SEARCH_HTTP_TIMEOUT_SECONDS,
-    )
+    params = [("api_key", api_key), ("query", query), ("include_adult", "false"), ("page", str(page))]
+    if year:
+        params.append(("primary_release_year" if endpoint == "movie" else "first_air_date_year", year))
+    response = request_json("https://api.themoviedb.org/3/search/" + endpoint, params,
+                            timeout=SEARCH_HTTP_TIMEOUT_SECONDS)
     if not response:
         return [], False
     total_pages = min(500, max(1, int(response.get("total_pages") or 1)))
-    results = [tmdb_result(item, media_kind) for item in response.get("results", [])[:8]]
+    results = [tmdb_result(item, media_kind) for item in response.get("results", [])]
+    if language:
+        results = [item for item in results if item["original_language"] == language]
+    if year:
+        results = [item for item in results if str(item["year"]) == year]
+    if country:
+        def match_country(item):
+            if not item["origin_countries"]:
+                details = request_json(
+                    f"https://api.themoviedb.org/3/{endpoint}/{item['external_id']}",
+                    [("api_key", api_key)], timeout=SEARCH_HTTP_TIMEOUT_SECONDS,
+                ) or {}
+                item["origin_countries"] = details.get("origin_country") or [
+                    entry.get("iso_3166_1") for entry in details.get("production_countries", [])
+                ]
+            return country in item["origin_countries"]
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            results = [item for item, matches in zip(results, executor.map(match_country, results)) if matches]
     return results, page < total_pages
 
 
@@ -164,6 +188,8 @@ def jikan_result(item: dict) -> dict:
         "category": category,
         "poster_url": jpg.get("large_image_url") or jpg.get("image_url"),
         "year": item.get("year") or parse_year(aired.get("from")),
+        "origin_countries": ["JP"],
+        "original_language": "ja",
         "genres": [genre.get("name", "") for genre in item.get("genres", []) if genre.get("name")],
         "overview": item.get("synopsis"),
         "total_seasons": 1,
@@ -173,10 +199,24 @@ def jikan_result(item: dict) -> dict:
     }
 
 
-def jikan_search(query: str, search_type: str, page: int) -> tuple[list[dict], bool]:
-    if search_type not in ("all", "anime", "anime_show", "anime_movie") or not query.strip():
+def jikan_search(
+    query: str, search_type: str, page: int, *, discover: bool = False, year: str = "", sort: str = "popular",
+) -> tuple[list[dict], bool]:
+    if search_type not in ("all", "anime", "anime_show", "anime_movie") or not (discover or query.strip()):
         return [], False
-    params = [("q", query), ("limit", "10"), ("page", str(page)), ("sfw", "true")]
+    params = [("limit", "20" if discover else "10"), ("page", str(page)), ("sfw", "true")]
+    if query:
+        params.append(("q", query))
+    if discover:
+        field, direction = {
+            "popular": ("popularity", "asc"),
+            "year_desc": ("start_date", "desc"),
+            "year_asc": ("start_date", "asc"),
+            "title": ("title", "asc"),
+        }[sort]
+        params.extend([("order_by", field), ("sort", direction), ("nulls", "last")])
+        if year:
+            params.extend([("min_year", year), ("max_year", year)])
     if search_type == "anime_show":
         params.append(("type", "tv"))
     elif search_type == "anime_movie":
@@ -185,6 +225,8 @@ def jikan_search(query: str, search_type: str, page: int) -> tuple[list[dict], b
         "https://api.tenrai.org/v1/anime", params, timeout=SEARCH_HTTP_TIMEOUT_SECONDS
     )
     if not response:
+        if discover:
+            raise ConnectionError("Tenrai discovery is unavailable.")
         return [], False
     results = [jikan_result(item) for item in response.get("data", [])]
     if search_type == "anime_show":
@@ -204,12 +246,15 @@ def get_tmdb_key() -> str:
     return saved or os.environ.get("TMDB_API_KEY", "")
 
 
-def search_online(query: str, search_type: str, page: int = 1) -> tuple[list[dict], bool, bool]:
+def search_online(
+    query: str, search_type: str, page: int = 1, *,
+    country: str = "", language: str = "", year: str = "", sort: str = "popular",
+) -> tuple[list[dict], bool, bool]:
     api_key = get_tmdb_key()
     has_tmdb_key = bool(api_key.strip())
     normalized_query = " ".join(query.strip().lower().split())
     key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest() if api_key else ""
-    cache_key = (key_fingerprint, search_type, normalized_query, page)
+    cache_key = (key_fingerprint, search_type, normalized_query, page, country, language, year, sort)
     now = time.monotonic()
     with SEARCH_CACHE_LOCK:
         cached = SEARCH_CACHE.get(cache_key)
@@ -224,13 +269,16 @@ def search_online(query: str, search_type: str, page: int = 1) -> tuple[list[dic
     want_movie = search_type in ("all", "movie")
     want_tv = search_type in ("all", "show")
 
+    filters = {"country": country, "language": language, "year": year} if country or language or year else {}
+    want_anime = country in ("", "JP") and language in ("", "ja")
+    anime_filters = {"discover": True, "year": year, "sort": sort} if year or sort != "popular" else {}
     with ThreadPoolExecutor(max_workers=3) as executor:
-        movies_future = executor.submit(tmdb_search_kind, api_key, normalized_query, "movie", page) if want_movie else None
-        shows_future = executor.submit(tmdb_search_kind, api_key, normalized_query, "show", page) if want_tv else None
-        anime_future = executor.submit(jikan_search, normalized_query, search_type, page)
+        movies_future = executor.submit(tmdb_search_kind, api_key, normalized_query, "movie", page, **filters) if want_movie else None
+        shows_future = executor.submit(tmdb_search_kind, api_key, normalized_query, "show", page, **filters) if want_tv else None
+        anime_future = executor.submit(jikan_search, normalized_query, search_type, page, **anime_filters) if want_anime else None
         movies, movies_more = movies_future.result() if movies_future else ([], False)
         shows, shows_more = shows_future.result() if shows_future else ([], False)
-        anime, anime_more = anime_future.result()
+        anime, anime_more = anime_future.result() if anime_future else ([], False)
 
     tmdb_results = []
     for index in range(max(len(movies), len(shows))):
@@ -255,6 +303,28 @@ def search_online(query: str, search_type: str, page: int = 1) -> tuple[list[dic
         ttl = SEARCH_CACHE_TTL_SECONDS if combined else SEARCH_EMPTY_CACHE_TTL_SECONDS
         SEARCH_CACHE[cache_key] = (time.monotonic() + ttl, copy.deepcopy(combined), has_tmdb_key, has_more)
     return combined, has_tmdb_key, has_more
+
+
+def resolve_catalog_title(source: str, external_id: str) -> dict | None:
+    if source in ("tmdb_movie", "tmdb_tv"):
+        api_key = get_tmdb_key()
+        if not api_key:
+            raise ApiError(400, "Add a TMDB API key in Settings to open this title")
+        endpoint = "movie" if source == "tmdb_movie" else "tv"
+        data = request_json(f"https://api.themoviedb.org/3/{endpoint}/{external_id}",
+                            [("api_key", api_key)], timeout=SEARCH_HTTP_TIMEOUT_SECONDS)
+        if data and data.get("id"):
+            data["genre_ids"] = [genre["id"] for genre in data.get("genres", [])]
+            item = tmdb_result(data, "movie" if endpoint == "movie" else "show")
+            item["total_seasons"] = data.get("number_of_seasons") or 1
+            item["total_episodes"] = data.get("number_of_episodes") or 1
+            return item
+    elif source == "jikan":
+        data = request_json(f"https://api.tenrai.org/v1/anime/{external_id}", [],
+                            timeout=SEARCH_HTTP_TIMEOUT_SECONDS)
+        if data and (data.get("data") or {}).get("mal_id"):
+            return jikan_result(data["data"])
+    return None
 
 
 def wikipedia_poster_url(title: str) -> str | None:
@@ -501,7 +571,7 @@ BACKDROP_GALLERY_CACHE_LOCK = threading.Lock()
 BACKDROP_GALLERY_CACHE: dict[tuple[str, str], tuple[float, list[str]]] = {}
 TRENDING_CACHE_TTL_SECONDS = 600
 TRENDING_CACHE_LOCK = threading.Lock()
-TRENDING_CACHE: dict[tuple[str, int], tuple[float, list[dict], bool]] = {}
+TRENDING_CACHE: dict[tuple[bool, str, int, str, str, str, str], tuple[float, list[dict], bool]] = {}
 PERSON_CACHE_TTL_SECONDS = 900
 PERSON_CACHE_MAX_ENTRIES = 64
 PERSON_CACHE_LOCK = threading.Lock()
@@ -782,6 +852,9 @@ def _fetch_item_extras_uncached(item: dict, source: str, external_id: str) -> di
             "trailer_key": trailer.get("key") if trailer else None,
             "runtime": runtime,
             "country": ", ".join(countries) or None,
+            "origin_countries": data.get("origin_country") or [
+                entry["iso_3166_1"] for entry in (data.get("production_countries") or []) if entry.get("iso_3166_1")
+            ],
             "language": language,
             "tagline": (data.get("tagline") or "").strip() or None,
             "tmdb_rating": round(float(vote), 1) if vote else None,
@@ -960,8 +1033,13 @@ def enrich_create_payload(payload: dict) -> dict:
     return payload
 
 
-def fetch_trending(api_key: str, search_type: str, page: int = 1) -> tuple[list[dict], bool]:
-    cache_key = (search_type, page)
+def fetch_trending(
+    api_key: str, search_type: str, page: int = 1, *,
+    country: str = "", language: str = "", year: str = "", sort: str = "popular",
+    unavailable: list[str] | None = None,
+) -> tuple[list[dict], bool]:
+    discover = bool(country or language or year or sort != "popular")
+    cache_key = (bool(api_key.strip()), search_type, page, country, language, year, sort)
     now = time.monotonic()
     with TRENDING_CACHE_LOCK:
         cached = TRENDING_CACHE.get(cache_key)
@@ -970,36 +1048,56 @@ def fetch_trending(api_key: str, search_type: str, page: int = 1) -> tuple[list[
         if cached:
             TRENDING_CACHE.pop(cache_key, None)
 
-    want_movie = search_type in ("all", "movie")
-    want_tv = search_type in ("all", "show")
-    want_anime = search_type in ("all", "anime", "anime_show", "anime_movie")
+    want_movie = bool(api_key.strip()) and search_type in ("all", "movie")
+    want_tv = bool(api_key.strip()) and search_type in ("all", "show")
+    want_anime = search_type in ("all", "anime", "anime_show", "anime_movie") and country in ("", "JP") and language in ("", "ja")
 
     def trending_tmdb(kind: str) -> tuple[list[dict], bool]:
-        if not api_key.strip():
-            return [], False
-        response = request_json(
-            "https://api.themoviedb.org/3/trending/" + kind + "/week",
-            [("api_key", api_key), ("page", str(page))],
-            timeout=SEARCH_HTTP_TIMEOUT_SECONDS,
-        )
+        params = [("api_key", api_key), ("page", str(page))]
+        path = f"trending/{kind}/week"
+        if discover:
+            path = f"discover/{kind}"
+            date = "primary_release_date" if kind == "movie" else "first_air_date"
+            sort_by = {
+                "popular": "popularity.desc",
+                "year_desc": f"{date}.desc",
+                "year_asc": f"{date}.asc",
+                "title": "title.asc" if kind == "movie" else "name.asc",
+            }[sort]
+            params.extend([("sort_by", sort_by), ("include_adult", "false")])
+            if country:
+                params.append(("with_origin_country", country))
+            if language:
+                params.append(("with_original_language", language))
+            if year:
+                year_param = "primary_release_year" if kind == "movie" else "first_air_date_year"
+                params.append((year_param, year))
+        url = "https://api.themoviedb.org/3/" + path
+        response = request_json(url, params, timeout=SEARCH_HTTP_TIMEOUT_SECONDS)
+        if response is None and discover:
+            response = request_json(url, params, timeout=DISCOVER_HTTP_RETRY_TIMEOUT_SECONDS)
         if not response:
-            return [], False
+            raise ConnectionError("TMDB catalog is unavailable.")
         category = "movie" if kind == "movie" else "show"
         total_pages = min(500, max(1, int(response.get("total_pages") or 1)))
         results = [tmdb_result(item, category) for item in response.get("results", [])[:20]]
         return results, page < total_pages
 
     def trending_anime() -> tuple[list[dict], bool]:
+        if discover:
+            return jikan_search("", search_type, page, discover=True, year=year, sort=sort)
         params = [("limit", "20"), ("page", str(page)), ("sfw", "true")]
         if search_type == "anime_movie":
             params.insert(0, ("type", "movie"))
         else:
             params.insert(0, ("filter", "airing"))
+            if search_type == "anime_show":
+                params.append(("type", "tv"))
         response = request_json(
             "https://api.tenrai.org/v1/top/anime", params, timeout=SEARCH_HTTP_TIMEOUT_SECONDS
         )
         if not response:
-            return [], False
+            raise ConnectionError("Tenrai catalog is unavailable.")
         results = [jikan_result(item) for item in response.get("data", [])]
         has_more = bool((response.get("pagination") or {}).get("has_next_page")) and page < 500
         return results, has_more
@@ -1008,25 +1106,33 @@ def fetch_trending(api_key: str, search_type: str, page: int = 1) -> tuple[list[
         movies_future = executor.submit(trending_tmdb, "movie") if want_movie else None
         shows_future = executor.submit(trending_tmdb, "tv") if want_tv else None
         anime_future = executor.submit(trending_anime) if want_anime else None
-        movies, movies_more = movies_future.result() if movies_future else ([], False)
-        shows, shows_more = shows_future.result() if shows_future else ([], False)
-        anime, anime_more = anime_future.result() if anime_future else ([], False)
+        batches = []
+        failures = 0
+        for label, future in (("movies", movies_future), ("shows", shows_future), ("anime", anime_future)):
+            if future is None:
+                continue
+            try:
+                batches.append(future.result())
+            except ConnectionError:
+                failures += 1
+                if unavailable is not None:
+                    unavailable.append(label)
+    if failures and not any(results or more for results, more in batches):
+        raise ConnectionError("Explore catalog is unavailable.")
 
     combined = []
-    for index in range(max(len(movies), len(shows), len(anime))):
-        if index < len(movies):
-            combined.append(movies[index])
-        if index < len(shows):
-            combined.append(shows[index])
-        if index < len(anime):
-            combined.append(anime[index])
-    has_more = movies_more or shows_more or anime_more
-    if combined:
+    for index in range(max((len(results) for results, _ in batches), default=0)):
+        combined.extend(results[index] for results, _ in batches if index < len(results))
+    has_more = any(more for _, more in batches)
+    if not failures:
         with TRENDING_CACHE_LOCK:
             expired = [k for k, v in TRENDING_CACHE.items() if v[0] <= now]
             for k in expired:
                 TRENDING_CACHE.pop(k, None)
-            TRENDING_CACHE[cache_key] = (time.monotonic() + TRENDING_CACHE_TTL_SECONDS, copy.deepcopy(combined), has_more)
+            while len(TRENDING_CACHE) >= SEARCH_CACHE_MAX_ENTRIES:
+                TRENDING_CACHE.pop(next(iter(TRENDING_CACHE)))
+            ttl = TRENDING_CACHE_TTL_SECONDS if combined else SEARCH_EMPTY_CACHE_TTL_SECONDS
+            TRENDING_CACHE[cache_key] = (time.monotonic() + ttl, copy.deepcopy(combined), has_more)
     return combined, has_more
 
 

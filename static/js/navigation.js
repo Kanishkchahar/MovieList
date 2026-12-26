@@ -21,10 +21,6 @@ function getPersonRouteId() {
   return match ? Number(match[1]) : null;
 }
 
-function isMarvelTelevisionRoute() {
-  return /^\/franchises\/(?:marvel-television|dc)\/?$/.test(window.location.pathname);
-}
-
 function getExploreRouteItemFromHistory() {
   const match = window.location.pathname.match(/^\/explore\/(tmdb_movie|tmdb_tv|jikan)\/(\d+)\/?$/);
   if (!match) return null;
@@ -50,6 +46,33 @@ function getExploreRouteItemFromHistory() {
     total_seasons: Number(query.get("seasons")) || 1,
     already_in_library: null,
   };
+}
+
+async function openExploreTitleFromId(source, id) {
+  switchTabImpl("search", { updateRoute: false });
+  const request = ++state.previewRequestId;
+  const path = location.pathname;
+  ["#search-view", "#library-view", "#person-page"].forEach(selector => $(selector).classList.add("hidden"));
+  $("#detail-page").classList.remove("hidden");
+  state.page = "explore-detail";
+  $("#detail-page-body").innerHTML = '<div class="detail-not-found"><p role="status">Loading title…</p></div>';
+  try {
+    const item = await api("/api/explore/title?" + new URLSearchParams({ source, id }));
+    if (request !== state.previewRequestId || location.pathname !== path) return;
+    if (item.already_in_library?.id) {
+      const itemId = Number(item.already_in_library.id);
+      history.replaceState({ returnTab: "search" }, "", "/title/" + itemId);
+      state.detailReturnTab = "search";
+      openDetailPage(itemId, { fromRoute: true });
+    } else {
+      openExploreTitlePage(item, { fromRoute: true });
+    }
+  } catch (error) {
+    if (request !== state.previewRequestId || location.pathname !== path) return;
+    $("#detail-page-body").innerHTML = '<div class="detail-not-found"><h1>Could not open title</h1><p>' + esc(error.message) +
+      '</p><div class="button-row"><button type="button" class="btn" id="retry-catalog-title">Try again</button> <a class="btn" href="/explore">Back to Explore</a></div></div>';
+    $("#retry-catalog-title").onclick = () => openExploreTitleFromId(source, id);
+  }
 }
 
 function closeDetailPage() {
@@ -127,17 +150,22 @@ function openPersonPage(personId, { fromRoute = false } = {}) {
 }
 
 function syncPageFromLocation() {
-  if (isMarvelTelevisionRoute()) {
-    state.marvelTvOpen = true;
+  closeBrowseFilters();
+  if (tabFromLocation() === "franchises") {
+    if (location.pathname.startsWith("/franchises/") && location.pathname !== "/franchises/" && !franchiseFromPath()) {
+      history.replaceState({ movieListTab: "franchises" }, "", "/franchises");
+    }
     switchTabImpl("franchises", { updateRoute: false });
-    renderLibrary();
-    window.scrollTo(0, 0);
     return;
   }
-  state.marvelTvOpen = false;
   const exploreItem = getExploreRouteItemFromHistory();
   if (exploreItem) {
     openExploreTitlePage(exploreItem, { fromRoute: true });
+    return;
+  }
+  const catalogRoute = location.pathname.match(/^\/explore\/(tmdb_movie|tmdb_tv|jikan)\/(\d+)\/?$/);
+  if (catalogRoute) {
+    openExploreTitleFromId(catalogRoute[1], catalogRoute[2]);
     return;
   }
   const personId = getPersonRouteId();
@@ -158,9 +186,10 @@ function syncPageFromLocation() {
 }
 
 function switchTabImpl(tab, { updateRoute = true } = {}) {
+  closeBrowseFilters();
   if (updateRoute) {
     const targetPath = TAB_ROUTES[tab] || "/movies";
-    const fromNestedPage = getDetailRouteId() || getPersonRouteId() || window.location.pathname.startsWith("/explore/") || isMarvelTelevisionRoute();
+    const fromNestedPage = getDetailRouteId() || getPersonRouteId() || window.location.pathname.startsWith("/explore/") || Boolean(franchiseFromPath());
     if (window.location.pathname !== targetPath) {
       const method = fromNestedPage ? "replaceState" : "pushState";
       history[method]({ movieListTab: tab }, "", targetPath);
@@ -180,7 +209,11 @@ function switchTabImpl(tab, { updateRoute = true } = {}) {
     b.classList.toggle("active", b.dataset.tab === tab);
     if (b.dataset.tab === tab) {
       b.setAttribute("aria-current", "page");
-      b.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const nav = b.parentElement;
+      const tabBounds = b.getBoundingClientRect();
+      const navBounds = nav.getBoundingClientRect();
+      if (tabBounds.left < navBounds.left) nav.scrollLeft += tabBounds.left - navBounds.left;
+      else if (tabBounds.right > navBounds.right) nav.scrollLeft += tabBounds.right - navBounds.right;
     } else b.removeAttribute("aria-current");
   });
   updateTabIndicator();
@@ -214,31 +247,29 @@ function switchTabImpl(tab, { updateRoute = true } = {}) {
   } else {
     updateLibraryIntro(tab);
     const tabPlaceholders = {
-      movie: "Search your movies...",
-      show: "Search your shows...",
-      anime_show: "Search your anime...",
-      anime_movie: "Search your anime films...",
-      watching: "Search what you're watching...",
-      watchlist: "Search your watchlist...",
+      movie: "Movie title or genre",
+      show: "Show title or genre",
+      anime_show: "Anime title or genre",
+      anime_movie: "Anime film or genre",
+      watching: "Title or genre",
+      watchlist: "Title or genre",
     };
     const libSearch = $("#library-search-input");
     const clearLibSearch = $("#btn-clear-library-search");
     if (libSearch) {
       libSearch.value = state.tabQueries[tab] || "";
-      libSearch.placeholder = tabPlaceholders[tab] || "Search this tab...";
+      libSearch.placeholder = tabPlaceholders[tab] || "Title or genre";
       if (clearLibSearch) clearLibSearch.hidden = !libSearch.value.trim();
     }
     state.genreFilter = "all";
     state.verdictFilter = "all";
-    state.statusFilter = "not_watchlist";
+    state.libraryType = "all";
     state.rowFilter = null;
     state.providerFilter = "all";
     state.homeView = true;
-    state.sectionOnly = false;
-    if ($("#genre-filter")) $("#genre-filter").value = "all";
-    if ($("#verdict-filter")) $("#verdict-filter").value = "all";
-    $("#status-filter-group").classList.add("hidden");
-    $("#status-filter-group").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p.dataset.status === "not_watchlist"));
+    if ($("#genre-filter")) setCompactSelectValue($("#genre-filter"), "all");
+    if ($("#verdict-filter")) setCompactSelectValue($("#verdict-filter"), "all");
+    setCompactSelectValue($("#library-type"), "all");
     $("#btn-pick-random").classList.toggle("hidden", tab !== "watchlist");
     renderLibrary();
   }

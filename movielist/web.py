@@ -18,6 +18,7 @@ from movielist.library import (
     db_connection,
     get_item,
     get_stats,
+    import_items,
     list_items,
     save_playback_progress,
     step_episode,
@@ -37,12 +38,13 @@ from movielist.catalog import (
     lookup_marvel_poster,
     normalize_page,
     search_online,
+    resolve_catalog_title,
     wikipedia_poster_url,
 )
 
 
 PAGE_ROUTE = re.compile(
-    r"/(?:movies|shows|anime|watching|watchlist|franchises(?:/(?:marvel-television|dc))?|"
+    r"/(?:movies|shows|anime|watching|watchlist|franchises(?:/[a-z0-9]+(?:-[a-z0-9]+)*)?|"
     r"explore(?:/(?:tmdb_movie|tmdb_tv|jikan)/\d+)?|(?:title|person)(?:/\d+)?)/?"
 )
 STATIC_CACHE_LOCK = threading.Lock()
@@ -133,6 +135,18 @@ class MovieListHandler(BaseHTTPRequestHandler):
         values = query.get(name)
         return values[0] if values else default
 
+    def explore_filters(self, query):
+        country = self.query_value(query, "country", "").upper()
+        language = self.query_value(query, "language", "").lower()
+        year = self.query_value(query, "year", "")
+        sort = self.query_value(query, "sort", "popular")
+        if (country and not re.fullmatch(r"[A-Z]{2}", country)
+            or language and not re.fullmatch(r"[a-z]{2}", language)
+            or year and not re.fullmatch(r"[1-9][0-9]{3}", year)
+            or sort not in ("popular", "year_desc", "year_asc", "title")):
+            raise ApiError(400, "Invalid Explore filters")
+        return {"country": country, "language": language, "year": year, "sort": sort}
+
     def dispatch_api(self, method: str, path: str, query: dict, payload):
         if method == "GET" and path == "/api/posters":
             return 200, {"posters": poster_alternatives(self.query_value(query, "source", ""), self.query_value(query, "id", ""))}
@@ -181,10 +195,17 @@ class MovieListHandler(BaseHTTPRequestHandler):
             search_query = self.query_value(query, "q", "")
             search_type = self.query_value(query, "type", "all")
             page = normalize_page(self.query_value(query, "page", "1"))
-            results, has_key, has_more = search_online(search_query, search_type, page)
+            filters = self.explore_filters(query)
+            # A filtered page can be empty even when the source still has more matches.
+            for _ in range(3 if any((filters["country"], filters["language"], filters["year"])) else 1):
+                results, has_key, has_more = search_online(search_query, search_type, page, **filters)
+                if results or not has_more or _ == 2:
+                    break
+                page += 1
             return 200, {
                 "results": annotate_library_matches(results),
                 "has_tmdb_key": has_key,
+                "applied_filters": filters,
                 "page": page,
                 "has_more": has_more,
             }
@@ -202,14 +223,48 @@ class MovieListHandler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/api/trending":
             search_type = self.query_value(query, "type", "all")
             page = normalize_page(self.query_value(query, "page", "1"))
+            filters = self.explore_filters(query)
             api_key = get_tmdb_key()
-            results, has_more = fetch_trending(api_key, search_type, page)
+            unavailable = []
+            try:
+                results, has_more = fetch_trending(
+                    api_key, search_type, page, unavailable=unavailable, **filters,
+                )
+            except ConnectionError as error:
+                raise ApiError(502, str(error)) from error
             return 200, {
                 "results": annotate_library_matches(results),
                 "has_tmdb_key": bool(api_key.strip()),
                 "page": page,
                 "has_more": has_more,
+                "applied_filters": filters,
+                "unavailable": unavailable,
             }
+
+        if method == "GET" and path == "/api/explore/title":
+            source = self.query_value(query, "source", "")
+            external_id = self.query_value(query, "id", "")
+            if source not in ("tmdb_movie", "tmdb_tv", "jikan") or not re.fullmatch(r"[1-9][0-9]{0,19}", external_id):
+                raise ApiError(400, "Invalid Explore title")
+            with db_connection() as connection:
+                saved = connection.execute(
+                    "SELECT id FROM media_items WHERE external_source=? AND external_id=? ORDER BY id DESC LIMIT 1",
+                    (source, external_id),
+                ).fetchone()
+            if saved:
+                return 200, {"already_in_library": {"id": saved["id"]}}
+            item = resolve_catalog_title(source, external_id)
+            if not item:
+                raise ApiError(404, "Catalog title could not be loaded")
+            return 200, annotate_library_matches([item])[0]
+
+        if method == "GET" and path == "/api/explore/season":
+            external_id = self.query_value(query, "id", "")
+            season = self.query_value(query, "season", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", external_id) or not re.fullmatch(r"[1-9][0-9]{0,3}", season):
+                raise ApiError(400, "Invalid show or season")
+            item = {"external_source": "tmdb_tv", "external_id": external_id}
+            return 200, {"episodes": fetch_tv_season_episodes(item, int(season))}
 
         if method == "GET" and path in ("/api/explore/extras", "/api/explore/backdrop"):
             source = str(self.query_value(query, "source", "") or "").strip()
@@ -245,20 +300,9 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 item = create_item(connection, enriched)
             return 201, item
 
-        if method == "POST" and path == "/api/import":
-            if not isinstance(payload, list):
-                raise ApiError(400, "Import must be an array of items")
-            imported = 0
-            with db_connection() as connection:
-                for item in payload:
-                    if not isinstance(item, dict):
-                        continue
-                    try:
-                        create_item(connection, item)
-                        imported += 1
-                    except (sqlite3.Error, ApiError, TypeError, ValueError):
-                        continue
-            return 200, {"imported": imported}
+        if method == "POST" and path in ("/api/import", "/api/import/preview"):
+            with db_connection(write=True) as connection:
+                return 200, import_items(connection, payload, preview=path.endswith("/preview"))
 
         if method == "GET" and path.startswith("/api/person/"):
             person_match = re.fullmatch(r"/api/person/(\d+)", path)
@@ -270,6 +314,16 @@ class MovieListHandler(BaseHTTPRequestHandler):
             page = normalize_page(self.query_value(query, "page", "1"))
             page_size = 24
             credits = person.get("credits") or []
+            title_query = self.query_value(query, "q", "").strip().casefold()
+            category = self.query_value(query, "type", "all")
+            sort = self.query_value(query, "sort", "popular")
+            credits = [credit for credit in credits if
+                       title_query in credit["title"].casefold() and
+                       (category == "all" or credit["category"] == category)]
+            if sort == "title":
+                credits.sort(key=lambda credit: credit["title"].casefold())
+            elif sort == "newest":
+                credits.sort(key=lambda credit: (-(credit["year"] or 0), credit["title"].casefold()))
             start = (page - 1) * page_size
             response = {key: value for key, value in person.items() if key != "credits"}
             response.update(
@@ -316,7 +370,7 @@ class MovieListHandler(BaseHTTPRequestHandler):
             if method == "POST" and sub == "progress":
                 if not isinstance(payload, dict):
                     raise ApiError(400, "Invalid progress payload")
-                with db_connection() as connection:
+                with db_connection(write=True) as connection:
                     item = save_playback_progress(connection, item_id, payload)
                 if item is None:
                     raise ApiError(404, "Item not found")
@@ -326,7 +380,7 @@ class MovieListHandler(BaseHTTPRequestHandler):
                 if not isinstance(payload, dict):
                     raise ApiError(400, "Invalid episode update")
                 delta = int(payload.get("delta") or 0)
-                with db_connection() as connection:
+                with db_connection(write=True) as connection:
                     item = step_episode(connection, item_id, delta)
                 if item is None:
                     raise ApiError(404, "Item not found")
@@ -334,7 +388,7 @@ class MovieListHandler(BaseHTTPRequestHandler):
             if method == "PATCH" and not is_episode:
                 if not isinstance(payload, dict):
                     raise ApiError(400, "Invalid update payload")
-                with db_connection() as connection:
+                with db_connection(write=True) as connection:
                     item = update_item(connection, item_id, payload)
                 if item is None:
                     raise ApiError(404, "Item not found")

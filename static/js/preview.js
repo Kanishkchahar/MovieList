@@ -155,7 +155,7 @@ function renderExplorePreview() {
           <div class="detail-hero-scrim" aria-hidden="true"></div>
           <button type="button" class="detail-hero-chip trailer-chip hidden" id="btn-preview-play" aria-label="Play trailer for ${esc(item.title)}" title="Play trailer"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2v12l10-6z"/></svg>Trailer</button>
           <div class="detail-hero-top-actions">
-            <button type="button" class="detail-hero-chip" id="btn-back-explore-preview" aria-label="Back to Explore">← Back</button>
+            <button type="button" class="detail-hero-chip" id="btn-back-explore-preview" aria-label="${state.detailReturnTab === "franchises" ? "Back to release timeline" : "Back to Explore"}">← Back</button>
             <button type="button" class="detail-hero-chip" id="btn-preview-share" title="Copy link to this title">Share</button>
           </div>
         </div>
@@ -229,7 +229,8 @@ function renderExplorePreview() {
   if (previewShareBtn) {
     previewShareBtn.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(window.location.href);
+        const path = "/explore/" + encodeURIComponent(item.external_source) + "/" + encodeURIComponent(item.external_id);
+        await navigator.clipboard.writeText(new URL(path, location.origin).href);
         showToast("Link copied to clipboard");
       } catch {
         showToast("Could not copy the link");
@@ -249,7 +250,7 @@ function renderExplorePreview() {
     select.disabled = true;
     const saved = await addExternalTitle(item, select.value, null, state.previewVerdict);
     if (saved) closeExplorePreview();
-    else { select.disabled = false; select.value = ""; }
+    else { select.disabled = false; setCompactSelectValue(select, ""); }
   };
   $("#explore-preview-content").querySelectorAll("[data-preview-add]").forEach((button) => {
     button.onclick = async () => {
@@ -274,15 +275,17 @@ function getExploreRoute() {
   return getExploreRouteItemFromHistory();
 }
 
-async function openExploreTitlePage(entry, { fromRoute = false } = {}) {
+async function openExploreTitlePage(entry, { fromRoute = false, returnTab = fromRoute ? history.state?.returnTab || "search" : "search" } = {}) {
   const item = entry;
   if (!item) return;
   if (item.already_in_library) return openDetailPage(Number(item.already_in_library.id));
+  state.loadMoreController?.abort();
+  state.loadMoreController = null;
   state.previewTrigger = document.activeElement;
   state.previewItem = { ...item, extras: {}, extrasLoading: true };
   state.previewVerdict = null;
   const requestId = ++state.previewRequestId;
-  state.detailReturnTab = "search";
+  state.detailReturnTab = returnTab;
   state.detailId = null;
   state.page = "explore-detail";
   state.personId = null;
@@ -303,7 +306,7 @@ async function openExploreTitlePage(entry, { fromRoute = false } = {}) {
     });
     (item.genres || []).slice(0, 6).forEach((genre) => routeParams.append("genre", genre));
     const routePath = `/explore/${encodeURIComponent(item.external_source)}/${encodeURIComponent(item.external_id)}?${routeParams.toString()}`;
-    history.pushState({ movieListExploreTitle: true, previewItem: item, returnTab: "search" }, "", routePath);
+    history.pushState({ movieListExploreTitle: true, previewItem: item, returnTab }, "", routePath);
   }
   ["#search-view", "#library-view", "#person-page"].forEach((selector) => {
     const el = $(selector);

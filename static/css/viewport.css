@@ -382,7 +382,7 @@ body.detail-route .detail-hero::before {
 }
 
 .marvel-tv-history { max-width: 1000px; margin-inline: auto; }
-.marvel-tv-back { margin: 0 0 20px; padding: 7px 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; cursor: pointer; }
+.marvel-tv-back { display: inline-flex; text-decoration: none; margin: 0 0 20px; padding: 7px 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; cursor: pointer; }
 .marvel-tv-back:hover { color: var(--text); }
 .marvel-tv-history-heading { margin-bottom: 34px; }
 .marvel-tv-history-heading h1 { margin-bottom: 8px; font-size: clamp(26px, 4vw, 40px); letter-spacing: -0.035em; }

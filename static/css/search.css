@@ -162,25 +162,6 @@
   font-size: 11px;
 }
 
-.online-load-more {
-  min-width: 170px;
-  min-height: 36px;
-  justify-content: center;
-  border-color: rgba(174, 66, 255, 0.25);
-  background: rgba(133, 0, 255, 0.08);
-}
-
-.online-load-more:hover:not(:disabled) {
-  color: #fff;
-  border-color: rgba(174, 66, 255, 0.52);
-  background: rgba(133, 0, 255, 0.16);
-}
-
-.online-scroll-sentinel {
-  width: 100%;
-  height: 1px;
-}
-
 .online-card {
   display: flex;
   min-width: 0;

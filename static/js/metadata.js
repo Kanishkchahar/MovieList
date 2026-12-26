@@ -126,7 +126,8 @@ function loadDetailBackdropGallery(item) {
         stopDetailBackdropSlideshow();
         return;
       }
-      if (!gallery.paused && !document.hidden && hero.dataset.trailerPlaying !== "true") {
+      if (!gallery.paused && !window.matchMedia("(max-width: 650px)").matches &&
+          !document.hidden && hero.dataset.trailerPlaying !== "true") {
         showDetailBackdropSlide(gallery, gallery.index + 1);
       }
     }, 8000);
@@ -169,7 +170,7 @@ async function loadDetailSeasonEpisodes(item, seasonNumber) {
   }
   host.innerHTML = episodes.map((episode) => {
     const number = Number(episode.episode_number) || 0;
-    const watched = number > 0 && number <= Number(season?.watched_episodes || 0);
+    const watched = number > 0 && episodeIsWatched(season, number);
     const airDate = episode.air_date && !Number.isNaN(Date.parse(episode.air_date))
       ? new Date(`${episode.air_date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
       : "Release date unavailable";
@@ -180,8 +181,12 @@ async function loadDetailSeasonEpisodes(item, seasonNumber) {
         <div class="detail-episode-meta">${esc(meta)}</div>
         ${episode.overview ? `<p>${esc(episode.overview)}</p>` : ""}
       </div>
+      ${hasPlaybackCatalog(item) && number ? `<button type="button" class="btn btn-ghost detail-play-episode" data-play-detail-episode="${number}" aria-label="Play episode ${number}">Play</button>` : ""}
     </article>`;
   }).join("");
+  host.querySelectorAll("[data-play-detail-episode]").forEach(button => {
+    button.onclick = () => openWatchModal(item.id, seasonNumber, Number(button.dataset.playDetailEpisode));
+  });
 }
 
 async function loadDetailExtras(item) {
@@ -220,6 +225,17 @@ async function loadDetailExtras(item) {
     });
     infoGrid.innerHTML = infoHtml;
     infoGrid.classList.toggle("hidden", !infoHtml);
+  }
+
+  const unavailable = $("#detail-page-body .detail-playback-note");
+  if (unavailable && (extras.external_id || extras.anilist_id)) {
+    const watch = document.createElement("button");
+    watch.type = "button";
+    watch.className = "detail-side-watch";
+    watch.id = "btn-watch-now";
+    watch.textContent = watchActionLabel(item);
+    watch.onclick = () => openWatchModal(item.id);
+    unavailable.replaceWith(watch);
   }
 
   const heroPlay = $("#btn-hero-play");

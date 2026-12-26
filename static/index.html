@@ -32,11 +32,17 @@
   <link rel="stylesheet" href="/css/controls.css" />
   <link rel="stylesheet" href="/css/viewport.css" />
   <link rel="stylesheet" href="/css/pages.css" />
+  <link rel="stylesheet" href="/css/interface.css" />
+  <link rel="stylesheet" href="/css/watch.css" />
+  <link rel="stylesheet" href="/css/selects.css" />
   <script defer src="/js/core.js"></script>
+  <script defer src="/js/selects.js"></script>
+  <script defer src="/js/filter-panels.js"></script>
   <script defer src="/js/navigation.js"></script>
   <script defer src="/js/library.js"></script>
   <script defer src="/js/marvel-releases.js"></script>
   <script defer src="/js/dc-releases.js"></script>
+  <script defer src="/js/franchise-catalog.js"></script>
   <script defer src="/js/franchises.js"></script>
   <script defer src="/js/filters.js"></script>
   <script defer src="/js/explore.js"></script>
@@ -74,6 +80,7 @@
 
         <div class="topbar-actions">
           <button id="btn-manual-add" class="btn btn-primary btn-add-top">+ Add</button>
+          <button type="button" class="btn btn-outline-pill" id="btn-view-stats" aria-haspopup="dialog">Stats</button>
           <button id="btn-settings" class="btn btn-outline-pill" title="Settings &amp; Backup" aria-label="Settings &amp; Backup">Settings</button>
         </div>
       </div>
@@ -83,50 +90,62 @@
 
       <!-- Search Tab View -->
       <section class="search-view hidden" id="search-view">
-        <div class="search-hero">
+        <header class="collection-heading">
           <h1>Explore</h1>
-          <p>Search your library or discover movies, shows, and anime.</p>
-        </div>
+        </header>
 
-        <div class="search-panel">
-          <form class="search-input-wrap" id="search-form" role="search">
+        <div class="browse-toolbar compact-toolbar explore-toolbar">
+          <form class="browse-search browse-primary" id="search-form" role="search">
+            <label class="browse-field-name" for="global-search-input">Search</label>
             <div class="search-input-shell">
               <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
-              <input
-                type="search"
-                id="global-search-input"
-                placeholder="Search movies, shows, and anime..."
-                aria-label="Search titles"
-                autocomplete="off"
-              />
+              <input type="search" id="global-search-input" placeholder="Search titles" aria-keyshortcuts="/" autocomplete="off" />
               <button type="button" class="search-clear" id="btn-clear-search" aria-label="Clear search" hidden>&times;</button>
+              <kbd class="browse-shortcut" aria-hidden="true">/</kbd>
             </div>
           </form>
-          <div class="explore-filter-row">
-            <div class="search-type-pills" id="search-type-pills" role="group" aria-label="Filter Explore by category">
-              <button type="button" class="pill active" data-search-type="all">All</button>
-              <button type="button" class="pill" data-search-type="movie">Movies</button>
-              <button type="button" class="pill" data-search-type="show">Shows</button>
-              <button type="button" class="pill" data-search-type="anime_show">Anime</button>
-              <button type="button" class="pill" data-search-type="anime_movie">Anime Films</button>
+          <div class="browse-field browse-sort browse-primary">
+            <label class="browse-field-name" for="explore-sort-filter">Sort online results</label>
+            <span class="select-shell"><select id="explore-sort-filter"><option value="popular">Popular</option><option value="year_desc">Newest</option><option value="year_asc">Oldest</option><option value="title">Title A–Z</option></select><span class="select-chevron" aria-hidden="true"></span></span>
+          </div>
+          <button type="button" id="btn-explore-filters" class="btn browse-filter-toggle" data-browse-filters aria-expanded="false" aria-controls="explore-online-filters">Filters</button>
+          <div class="browse-filter-panel" id="explore-online-filters" role="group" aria-label="Explore filters" popover="manual" hidden>
+            <div class="browse-type-field">
+              <span class="browse-field-name" id="explore-type-label">Category</span>
+              <div class="browse-toggle-group" id="search-type-pills" role="group" aria-labelledby="explore-type-label">
+                <button type="button" class="pill active" data-search-type="all" aria-pressed="true">All</button>
+                <button type="button" class="pill" data-search-type="movie" aria-pressed="false">Movies</button>
+                <button type="button" class="pill" data-search-type="show" aria-pressed="false">Shows</button>
+                <button type="button" class="pill" data-search-type="anime_show" aria-pressed="false">Anime</button>
+                <button type="button" class="pill" data-search-type="anime_movie" aria-pressed="false">Anime Films</button>
+              </div>
             </div>
-            <div class="explore-meta-filters" aria-label="Filter by title details">
-              <label class="select-shell"><select id="explore-country-filter" aria-label="Filter by country"><option value="all">All Countries</option><option>Canada</option><option>China</option><option>France</option><option>Germany</option><option>India</option><option>Japan</option><option>South Korea</option><option>United Kingdom</option><option>United States</option></select><span class="select-chevron" aria-hidden="true"></span></label>
-              <label class="select-shell"><select id="explore-language-filter" aria-label="Filter by language"><option value="all">All Languages</option><option>Chinese</option><option>English</option><option>French</option><option>German</option><option>Hindi</option><option>Japanese</option><option>Korean</option><option>Spanish</option></select><span class="select-chevron" aria-hidden="true"></span></label>
-              <label class="select-shell"><select id="explore-year-filter" aria-label="Filter by release year"><option value="all">All Years</option></select><span class="select-chevron" aria-hidden="true"></span></label>
-              <label class="select-shell"><select id="explore-sort-filter" aria-label="Sort titles"><option value="popular">Popular</option><option value="year_desc">Newest</option><option value="year_asc">Oldest</option><option value="title">Title A–Z</option></select><span class="select-chevron" aria-hidden="true"></span></label>
+            <div class="browse-fields explore-fields" role="group" aria-label="Online result filters">
+              <div class="browse-field">
+                <label class="browse-field-name" for="explore-country-filter">Country</label>
+                <span class="select-shell"><select id="explore-country-filter"><option value="all">All countries</option></select><span class="select-chevron" aria-hidden="true"></span></span>
+              </div>
+              <div class="browse-field">
+                <label class="browse-field-name" for="explore-language-filter">Original language</label>
+                <span class="select-shell"><select id="explore-language-filter"><option value="all">All languages</option></select><span class="select-chevron" aria-hidden="true"></span></span>
+              </div>
+              <div class="browse-field">
+                <label class="browse-field-name" for="explore-year-filter">Release year</label>
+                <span class="select-shell"><select id="explore-year-filter"><option value="all">All years</option></select><span class="select-chevron" aria-hidden="true"></span></span>
+              </div>
+            </div>
+            <div class="browse-filter-actions">
+              <button type="button" class="browse-reset" id="btn-reset-explore-filters" disabled>Clear filters</button>
+              <button type="button" class="browse-filter-done" data-close-browse-filters>Done</button>
             </div>
           </div>
-          <p class="search-tip" id="tmdb-key-hint">Search powered by TMDB and Tenrai.</p>
-          <div class="recent-searches hidden" id="recent-searches" aria-label="Recent searches"></div>
         </div>
+        <p id="tmdb-key-hint" class="browse-note" hidden>Add a TMDB key in Settings to search for movies and shows.</p>
+        <div class="recent-searches hidden" id="recent-searches" aria-label="Recent searches"></div>
 
         <div class="search-results-block hidden" id="local-search-block">
           <div class="section-header">
-            <div>
-              <p class="search-section-kicker">YOUR COLLECTION</p>
-              <h2 class="search-section-title">In your library</h2>
-            </div>
+            <h2 class="search-section-title">In your library</h2>
             <span class="section-hint" id="local-search-count" aria-live="polite">0 matches</span>
           </div>
           <div class="poster-row" id="local-search-results"></div>
@@ -134,73 +153,88 @@
 
         <div class="search-results-block" id="online-search-block">
           <div class="section-header">
-            <div>
-              <p class="search-section-kicker" id="online-section-kicker">DISCOVER</p>
-              <h2 class="search-section-title" id="online-section-title">Trending this week</h2>
-            </div>
+            <h2 class="search-section-title" id="online-section-title">Trending this week</h2>
             <span class="section-hint" id="online-search-status" role="status" aria-live="polite">Loading popular titles...</span>
           </div>
+          <p class="section-hint" id="online-sort-scope" hidden>Sorted across loaded titles</p>
+          <div id="online-catalog-notice" class="catalog-notice" hidden>
+            <span role="status" id="online-catalog-message"></span>
+            <button type="button" class="btn btn-ghost" id="btn-retry-catalog">Retry</button>
+          </div>
           <div class="poster-row" id="online-search-results"></div>
-          <div class="online-pagination" id="online-pagination">
+          <div class="online-pagination" id="online-pagination" hidden>
+            <button type="button" class="btn browse-action hidden" id="btn-load-more-online">Load more titles</button>
             <span class="online-pagination-status" id="online-pagination-status" role="status" aria-live="polite"></span>
           </div>
-          <div class="online-scroll-sentinel" id="online-scroll-sentinel" aria-hidden="true"></div>
         </div>
       </section>
 
       <!-- Library Tab View -->
       <section class="library-view" id="library-view">
-        <div class="controls-bar hidden" id="controls-bar">
-          <div class="filters-left">
-            <button type="button" class="home-back-btn hidden" id="btn-home-back">← Back to collection</button>
-            <div class="library-search-wrap">
-              <svg class="library-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
-              <input type="search" id="library-search-input" placeholder="Search this tab..." aria-label="Search current tab" autocomplete="off" />
-              <button type="button" class="library-search-clear" id="btn-clear-library-search" aria-label="Clear tab search" hidden>&times;</button>
+        <header class="collection-heading" id="collection-heading" hidden>
+          <h1 id="collection-title">Movies</h1>
+          <span class="collection-count" id="collection-count" role="status"></span>
+          <button type="button" id="btn-pick-random" class="btn browse-action hidden">Pick for me</button>
+        </header>
+        <div id="collection-feature"></div>
+        <div class="browse-toolbar compact-toolbar library-toolbar hidden" id="controls-bar" role="group" aria-label="Library search and filters">
+          <div class="browse-search browse-primary">
+            <label class="browse-field-name" for="library-search-input">Search</label>
+            <div class="search-input-shell">
+              <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
+              <input type="search" id="library-search-input" placeholder="Search this tab" aria-keyshortcuts="/" autocomplete="off" />
+              <button type="button" class="search-clear" id="btn-clear-library-search" aria-label="Clear tab search" hidden>&times;</button>
+              <kbd class="browse-shortcut" aria-hidden="true">/</kbd>
             </div>
-            <!-- Status subfilter (for shows / anime shows) -->
-            <div class="pill-group hidden" id="status-filter-group">
-              <button class="pill active" data-status="not_watchlist">All</button>
-              <button class="pill" data-status="watching">Watching</button>
-              <button class="pill" data-status="completed">Completed</button>
-            </div>
-
-            <!-- Verdict filter -->
-            <span class="select-shell">
-              <select id="verdict-filter" aria-label="Filter by verdict">
-                <option value="all">All Verdicts</option>
-                <option value="perfection">Perfection</option>
-                <option value="go_for_it">Go For It</option>
-                <option value="timepass">Timepass</option>
-                <option value="skip_it">Skip It</option>
-                <option value="unrated">Unrated</option>
-              </select>
-              <span class="select-chevron" aria-hidden="true"></span>
-            </span>
-
-            <!-- Dynamic Genre filter -->
-            <span class="select-shell">
-              <select id="genre-filter" aria-label="Filter by genre">
-                <option value="all">All Genres</option>
-              </select>
-              <span class="select-chevron" aria-hidden="true"></span>
-            </span>
           </div>
-
-          <div class="filters-right">
-            <button id="btn-pick-random" class="btn btn-accent hidden" title="Pick a random title from Watchlist">
-              &#127922; Pick for me
-            </button>
-
+          <div class="browse-field browse-sort browse-primary">
+            <label class="browse-field-name" for="sort-select">Sort by</label>
             <span class="select-shell">
-              <select id="sort-select" aria-label="Sort items">
-                <option value="updated">Recently Updated</option>
-                <option value="verdict">Verdict Meter</option>
-                <option value="year">Release Year</option>
+              <select id="sort-select">
+                <option value="updated">Recent</option>
+                <option value="verdict">Verdict</option>
+                <option value="year">Year</option>
                 <option value="title">Title A–Z</option>
               </select>
               <span class="select-chevron" aria-hidden="true"></span>
             </span>
+          </div>
+          <button type="button" class="btn browse-filter-toggle" id="btn-library-filters" data-browse-filters aria-expanded="false" aria-controls="library-filter-fields">Filters</button>
+          <div class="browse-filter-panel" id="library-filter-fields" role="group" aria-label="Library filters" popover="manual" hidden>
+            <div class="browse-fields">
+              <div class="browse-field">
+                <label class="browse-field-name" for="verdict-filter">Verdict</label>
+                <span class="select-shell">
+                  <select id="verdict-filter">
+                    <option value="all">All verdicts</option>
+                    <option value="perfection">Perfection</option>
+                    <option value="go_for_it">Go For It</option>
+                    <option value="timepass">Timepass</option>
+                    <option value="skip_it">Skip It</option>
+                    <option value="unrated">Unrated</option>
+                  </select>
+                  <span class="select-chevron" aria-hidden="true"></span>
+                </span>
+              </div>
+              <div class="browse-field">
+                <label class="browse-field-name" for="genre-filter">Genre</label>
+                <span class="select-shell">
+                  <select id="genre-filter"><option value="all">All genres</option></select>
+                  <span class="select-chevron" aria-hidden="true"></span>
+                </span>
+              </div>
+              <div class="browse-field" id="library-type-field" hidden>
+                <label class="browse-field-name" for="library-type">Type</label>
+                <span class="select-shell"><select id="library-type">
+                  <option value="all">All types</option><option value="movie">Movies</option><option value="show">Shows</option>
+                  <option value="anime_show">Anime series</option><option value="anime_movie">Anime films</option>
+                </select><span class="select-chevron" aria-hidden="true"></span></span>
+              </div>
+            </div>
+            <div class="browse-filter-actions">
+              <button type="button" class="browse-reset" id="btn-reset-library-filters" disabled>Clear filters</button>
+              <button type="button" class="browse-filter-done" data-close-browse-filters>Done</button>
+            </div>
           </div>
         </div>
 
@@ -220,7 +254,7 @@
   </div>
 
   <!-- Manual Add Modal -->
-  <div class="modal-backdrop hidden" id="manual-modal" role="dialog" aria-modal="true" aria-labelledby="manual-modal-title">
+  <dialog class="modal-backdrop utility-dialog hidden" id="manual-modal" role="dialog" aria-modal="true" aria-labelledby="manual-modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="manual-modal-title">Add Title Manually</h3>
@@ -248,9 +282,10 @@
             <span>Status</span>
             <span class="select-shell">
               <select name="status" id="manual-status">
-                <option value="completed">Watched / Completed</option>
-                <option value="watching">Currently Watching</option>
-                <option value="plan_to_watch">Watchlist (Plan to Watch)</option>
+                <option value="none">Not started</option>
+                <option value="plan_to_watch">Watchlist</option>
+                <option value="watching">Currently watching</option>
+                <option value="completed">Watched</option>
               </select>
               <span class="select-chevron" aria-hidden="true"></span>
             </span>
@@ -274,22 +309,27 @@
         </div>
         <label>
           <span>Poster URL (optional)</span>
-          <input type="url" name="poster_url" placeholder="https://..." />
+          <input type="text" name="poster_url" placeholder="https://…" />
         </label>
         <label>
           <span>Genres (comma separated)</span>
           <input type="text" name="genres" placeholder="Sci-Fi, Thriller" />
         </label>
+        <label id="manual-overview-field" hidden>
+          <span>Synopsis</span>
+          <textarea name="overview" rows="3"></textarea>
+        </label>
         <p class="form-error hidden" id="manual-add-error" role="alert"></p>
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary">Save to Library</button>
+          <button id="btn-remove-title" type="button" class="btn btn-ghost" hidden>Remove title</button>
+          <button type="submit" class="btn btn-primary">Save to library</button>
         </div>
       </form>
     </div>
-  </div>
+  </dialog>
 
   <!-- Settings & Backup Modal -->
-  <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+  <dialog class="modal-backdrop utility-dialog hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="settings-modal-title">Settings &amp; Local Backup</h3>
@@ -313,14 +353,23 @@
 
         <hr class="divider" />
 
-        <button id="btn-view-stats" aria-controls="settings-stats" aria-expanded="false" class="btn btn-ghost">View Stats</button>
-        <div id="settings-stats" class="hidden"></div>
+        <p class="field-hint" id="backup-status" role="status"></p>
       </div>
     </div>
-  </div>
+  </dialog>
+
+  <dialog class="modal-backdrop utility-dialog hidden" id="stats-modal" aria-labelledby="stats-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="stats-modal-title">Library stats</h3>
+        <button type="button" class="modal-close" id="close-stats-modal" aria-label="Close stats">&times;</button>
+      </div>
+      <div id="settings-stats"></div>
+    </div>
+  </dialog>
 
   <!-- Trailer Modal -->
-  <div class="modal-backdrop hidden" id="trailer-modal" role="dialog" aria-modal="true" aria-label="Watch Trailer">
+  <dialog class="modal-backdrop utility-dialog hidden" id="trailer-modal" role="dialog" aria-modal="true" aria-label="Watch Trailer">
     <div class="modal-card trailer-modal-card" id="trailer-modal-card">
       <div class="trailer-player-header">
         <div class="trailer-player-heading">
@@ -350,123 +399,172 @@
       </div>
       <div class="trailer-player-footer">
         <span class="trailer-live-dot"></span>
-        <span>Trailer preview</span>
+        <span id="trailer-status" role="status">Trailer preview</span>
+        <a id="trailer-external" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
         <span class="player-footer-sep">•</span>
         <span class="player-shortcuts"><kbd>T</kbd> Theater <kbd>F</kbd> Full screen <kbd>Esc</kbd> Close</span>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <!-- CineLite Watch Player Modal -->
-  <div class="modal-backdrop hidden" id="watch-modal" role="dialog" aria-modal="true" aria-label="Watch Title">
-    <div class="modal-card trailer-modal-card watch-modal-card" id="watch-modal-card">
-      <div class="trailer-player-header watch-player-header">
-        <div class="trailer-player-heading">
-          <span class="trailer-player-kicker"><span aria-hidden="true">▶</span> <span id="watch-player-source">CINELITE STREAM</span></span>
+  <dialog class="modal-backdrop watch-dialog hidden" id="watch-modal" aria-labelledby="watch-modal-title">
+    <div class="modal-card watch-surface" id="watch-modal-card">
+      <header class="watch-heading">
+        <img id="watch-title-poster" class="watch-title-poster" alt="" hidden />
+        <div class="watch-title-group">
+          <h2 id="watch-modal-title">Watch</h2>
+          <p id="watch-title-meta" class="watch-title-meta"></p>
         </div>
-        <div class="watch-controls-cluster">
-          <span class="select-shell watch-select-shell" id="watch-quality-shell">
-            <select id="watch-quality-select" class="watch-select" aria-label="Preferred quality" title="Starting quality">
-              <option value="1080p">1080p</option>
-              <option value="auto">Auto</option>
-              <option value="4k">4K</option>
-              <option value="720p">720p</option>
-              <option value="480p">480p</option>
-            </select>
-            <span class="select-chevron" aria-hidden="true"></span>
-          </span>
+        <div class="watch-view-actions" role="group" aria-label="Player window">
+          <button type="button" class="watch-action watch-icon-action" id="btn-watch-theater" aria-label="Theater mode" aria-pressed="false" title="Theater mode (T)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 15h18"/></svg>
+          </button>
+          <button type="button" class="watch-action watch-icon-action" id="btn-watch-fullscreen" aria-label="Full screen" aria-pressed="false" title="Full screen (F)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>
+          </button>
+          <button type="button" class="watch-action watch-icon-action" id="close-watch-modal" aria-label="Close player" title="Close player (Esc)" autofocus>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
         </div>
-        <div class="trailer-player-actions">
-          <button type="button" class="trailer-player-action" id="btn-watch-theater" aria-pressed="false" title="Toggle theater mode (T)">Theater</button>
-        </div>
-      </div>
-      <button class="modal-close player-close-only" id="close-watch-modal" aria-label="Close player">&times;</button>
-      <div class="watch-player-body">
-        <div class="watch-player-main">
-          <div class="watch-episode-nav" id="watch-episode-nav" aria-label="Player controls">
-          <button type="button" class="trailer-player-action" id="btn-watch-fullscreen" title="Enter full screen (F)">⛶ <span>Full screen</span></button>
+      </header>
 
-            <button type="button" class="trailer-player-action" id="btn-watch-fallback" title="Switch to Videasy">Try Videasy</button>
-            <button type="button" class="trailer-player-action" id="btn-watch-open" title="Open stream in a new tab">↗ Open</button>
-            <button type="button" class="trailer-player-action watch-save-action hidden" id="btn-watch-save-watchlist" title="Add this title to your Watchlist">Add to Watchlist</button>
-            <button type="button" class="trailer-player-action" aria-label="Reload player" id="btn-watch-reload" title="Reload stream if stalled">↻ <span>Reload</span></button>
-            <h3 id="watch-modal-title">Watch</h3>
-            <span class="select-shell watch-select-shell watch-source-shell">
-              <select id="watch-source-select" class="watch-select" aria-label="Stream source" title="Stream source">
-                <option value="cinelite">CineLite</option>
-                <option value="videasy">Videasy</option>
-                <option value="vidy">Vidy</option>
-                <option value="vidrift">VidRift</option>
-                <option value="vidarium">Vidarium</option>
-                <option value="framextv">FrameXTV</option>
-              </select>
-              <span class="select-chevron" aria-hidden="true"></span>
-            </span>
-            <div class="watch-find-row">
-              <div class="watch-find-controls" aria-label="Find a stream by quality and audio language">
-                <button type="button" class="trailer-player-action" id="btn-watch-find-4k" aria-pressed="false" title="Find a stream with a 4K option">Find 4K</button>
-                <span class="select-shell watch-select-shell">
-                  <select id="watch-audio-preference" class="watch-select" aria-label="Preferred audio language" title="Find audio language">
-                    <option value="auto">Any audio</option>
-                    <option value="hi">Hindi</option>
-                    <option value="en">English</option>
-                    <option value="ta">Tamil</option>
-                    <option value="te">Telugu</option>
-                    <option value="ml">Malayalam</option>
-                    <option value="ja">Japanese</option>
-                  </select>
-                  <span class="select-chevron" aria-hidden="true"></span>
-                </span>
-              </div>
-              <span id="watch-find-status" class="watch-find-status" role="status" aria-live="polite"></span>
-            </div>
-            <div class="watch-episode-step-controls hidden" id="watch-episode-step-controls">
-              <button type="button" class="trailer-player-action" id="btn-watch-prev-ep" title="Previous episode ([)">‹ Prev</button>
-              <span class="select-shell watch-select-shell" id="watch-season-shell">
-                <select id="watch-season-select" class="watch-select" aria-label="Select season"></select>
-                <span class="select-chevron" aria-hidden="true"></span>
-              </span>
-              <span class="select-shell watch-select-shell">
-                <select id="watch-episode-select" class="watch-select" aria-label="Select episode"></select>
-                <span class="select-chevron" aria-hidden="true"></span>
-              </span>
-              <button type="button" class="trailer-player-action" id="btn-watch-next-ep" title="Next episode (])">Next ›</button>
-              <button type="button" class="trailer-player-action" id="btn-watch-episodes" aria-controls="watch-episode-panel" aria-expanded="false" title="Episode tracker (E)">Episodes</button>
-            </div>
-          </div>
-          <div class="trailer-embed-wrap" id="watch-stage">
-            <div class="player-loading-overlay" id="watch-loading-overlay" aria-live="polite">
-              <span class="player-spinner" aria-hidden="true"></span>
-              <span id="watch-loading-text">Loading stream…</span>
-            </div>
+      <div class="watch-content">
+        <div class="watch-main">
+          <div class="watch-video" id="watch-stage">
             <iframe
               id="watch-frame"
-              src=""
-              title="CineLite Player"
+              title="Stream player"
               sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
-                allow="encrypted-media; autoplay *; fullscreen *; picture-in-picture *; presentation"
+              allow="encrypted-media; autoplay *; fullscreen *; picture-in-picture *; presentation"
               allowfullscreen
             ></iframe>
+            <div class="watch-loading is-hidden" id="watch-loading-overlay" role="status">
+              <span class="watch-spinner" aria-hidden="true"></span>
+              <span id="watch-loading-text">Loading stream…</span>
+            </div>
           </div>
-          <div class="trailer-player-footer watch-player-footer">
-            <span class="trailer-live-dot"></span>
-            <span id="watch-sync-status">CineLite Player &bull; Resumes where you stopped</span>
-            <span class="player-shortcuts watch-player-shortcuts"><kbd>T</kbd> Theater <kbd>F</kbd> Full screen <kbd>Esc</kbd> Close</span>
+          <div class="watch-deck">
+            <div class="watch-toolbar" role="group" aria-label="Playback controls">
+              <div class="watch-episode-bar hidden" id="watch-episode-step-controls" role="group" aria-label="Episode controls">
+                <button type="button" class="watch-action watch-icon-action" id="btn-watch-prev-ep" aria-label="Previous episode" title="Previous episode ([)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
+                </button>
+                <div class="watch-episode-pickers">
+                  <span id="watch-season-shell"><select id="watch-season-select" aria-label="Select season"></select></span>
+                  <select id="watch-episode-select" aria-label="Select episode"></select>
+                </div>
+                <button type="button" class="watch-action watch-icon-action" id="btn-watch-next-ep" aria-label="Next episode" title="Next episode (])">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
+                </button>
+                <button type="button" class="watch-action" id="btn-watch-episodes" aria-label="Browse episodes" aria-controls="watch-episode-panel" aria-expanded="false" title="Browse episodes (E)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8m-8 4h8"/></svg>
+                  <span>Episodes</span>
+                </button>
+              </div>
+              <div class="watch-stream-actions" role="group" aria-label="Stream controls">
+                <label class="watch-provider">
+                  <span>Source</span>
+                  <select id="watch-source-select">
+                    <option value="cinelite">CineLite</option>
+                    <option value="videasy">Videasy</option>
+                    <option value="vidy">Vidy</option>
+                    <option value="vidrift">VidRift</option>
+                    <option value="vidarium">Vidarium</option>
+                    <option value="framextv">FrameXTV</option>
+                  </select>
+                </label>
+                <button type="button" class="watch-action" id="btn-watch-auto">Try all sources</button>
+                <button type="button" class="watch-action hidden" id="btn-watch-fallback">Skip source</button>
+                <button type="button" class="watch-action watch-icon-action" id="btn-watch-options" aria-label="Stream settings" title="Stream settings" aria-controls="watch-options" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="watch-feedback">
+              <p id="watch-auto-status" class="watch-find-feedback" role="status"></p>
+              <p id="watch-find-status" class="watch-find-feedback" role="status"></p>
+            </div>
+            <div class="watch-recovery" id="watch-recovery" hidden>
+              <p id="watch-load-note" role="status"></p>
+              <button type="button" class="watch-action" id="btn-watch-recovery-reload">Reload</button>
+              <button type="button" class="watch-action" id="btn-watch-recovery-next">Try another source</button>
+            </div>
+            <footer class="watch-status">
+              <span class="watch-connection" id="watch-connection-state" data-state="loading" role="status">Loading</span>
+              <div class="watch-progress" id="watch-progress" hidden>
+                <span id="watch-progress-time"></span>
+                <progress id="watch-progress-bar" max="100" value="0" aria-label="Playback progress"></progress>
+              </div>
+              <span id="watch-sync-status" class="watch-sync-status"></span>
+              <button type="button" class="watch-action watch-save-action hidden" id="btn-watch-save-watchlist">Add to Watchlist</button>
+            </footer>
           </div>
         </div>
-        <aside class="watch-episode-panel hidden" id="watch-episode-panel" aria-label="Episode tracker">
-          <div class="watch-episode-panel-head">
+
+        <aside class="watch-side-panel watch-tracker hidden" id="watch-episode-panel" aria-labelledby="watch-tracker-title">
+          <header class="watch-side-heading">
             <div>
-              <span class="watch-episode-panel-kicker">EPISODE TRACKER</span>
-              <strong id="watch-tracker-summary">0 / 0 episodes watched</strong>
+              <h3 id="watch-tracker-title">Episodes</h3>
+              <p id="watch-tracker-summary"></p>
             </div>
-            <button type="button" class="watch-panel-close" id="close-watch-episode-panel" aria-label="Close episode tracker">&times;</button>
+            <button type="button" class="watch-action watch-icon-action" id="close-watch-episode-panel" aria-label="Close episodes">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </header>
+          <div class="watch-episode-browser" id="watch-season-list"></div>
+        </aside>
+
+        <aside class="watch-side-panel" id="watch-options" aria-labelledby="watch-options-title" hidden>
+          <header class="watch-side-heading">
+            <h3 id="watch-options-title">Stream settings</h3>
+            <button type="button" class="watch-action watch-icon-action" id="close-watch-options" aria-label="Close stream settings">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </header>
+          <div class="watch-options">
+            <div class="watch-preferences">
+              <label id="watch-quality-shell">
+                <span>CineLite starting quality</span>
+                <select id="watch-quality-select">
+                  <option value="1080p">1080p</option>
+                  <option value="auto">Auto</option>
+                  <option value="4k">4K</option>
+                  <option value="720p">720p</option>
+                  <option value="480p">480p</option>
+                </select>
+              </label>
+              <label>
+                <span>Preferred audio</span>
+                <select id="watch-audio-preference">
+                  <option value="auto">Any audio</option>
+                  <option value="hi">Hindi</option>
+                  <option value="en">English</option>
+                  <option value="ta">Tamil</option>
+                  <option value="te">Telugu</option>
+                  <option value="ml">Malayalam</option>
+                  <option value="ja">Japanese</option>
+                </select>
+              </label>
+            </div>
+            <div class="watch-option-actions">
+              <button type="button" class="watch-action" id="btn-watch-find-4k" aria-pressed="false">Find 4K</button>
+              <button type="button" class="watch-action" id="btn-watch-find-stream" disabled>Find stream</button>
+            </div>
+            <p class="watch-options-note">VidRift can verify 4K and audio. Other sources use their own settings.</p>
+            <div class="watch-option-actions watch-stream-tools" role="group" aria-label="Stream tools">
+              <button type="button" class="watch-action" id="btn-watch-reload">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.9 7.3M20 4v6h-6"/></svg> Reload
+              </button>
+              <button type="button" class="watch-action" id="btn-watch-open">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m0-6-8 8m6 0v6H5V7h6"/></svg> Open in new tab
+              </button>
+            </div>
           </div>
-          <div class="watch-season-list" id="watch-season-list"></div>
         </aside>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <dialog id="poster-viewer" aria-label="Poster viewer">
     <header class="poster-viewer-toolbar">

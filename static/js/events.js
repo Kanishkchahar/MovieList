@@ -7,6 +7,28 @@ function syncStickyHeights() {
   document.documentElement.style.setProperty("--controls-h", `${controlsH}px`);
 }
 
+function openTitleForm(item = null) {
+  const form = $("#manual-add-form");
+  form.reset();
+  form.dataset.itemId = item?.id || "";
+  const category = $("#manual-category");
+  const status = $("#manual-status");
+  category.closest("label").hidden = Boolean(item);
+  status.closest("label").hidden = Boolean(item);
+  $("#manual-overview-field").hidden = !item;
+  $("#btn-remove-title").hidden = !item;
+  $("#manual-modal-title").textContent = item ? "Edit title" : "Add title manually";
+  $("#manual-add-error").classList.add("hidden");
+  form.querySelector('[type="submit"]').textContent = item ? "Save changes" : "Save to library";
+  if (item) {
+    for (const key of ["title", "year", "poster_url", "overview"]) form.elements[key].value = item[key] ?? "";
+    form.elements.genres.value = (item.genres || []).join(", ");
+  }
+  form.querySelectorAll("select").forEach(syncCompactSelect);
+  category.dispatchEvent(new Event("change"));
+  openUtilityDialog($("#manual-modal"), form.elements.title);
+}
+
 function initEvents() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target.matches('[role="link"][tabindex="0"]')) {
@@ -16,7 +38,21 @@ function initEvents() {
   });
   document.addEventListener("error", (event) => {
     const image = event.target;
-    if (!(image instanceof HTMLImageElement) || !image.dataset.posterTitle) return;
+    if (!(image instanceof HTMLImageElement)) return;
+    if (image.id === "watch-title-poster") {
+      image.hidden = true;
+      return;
+    }
+    if (image.closest(".watch-episode-art")) {
+      image.remove();
+      return;
+    }
+    const featureArt = image.closest(".collection-feature-art");
+    if (featureArt) {
+      featureArt.remove();
+      return;
+    }
+    if (!image.dataset.posterTitle) return;
     const fallback = document.createElement("div");
     fallback.className = `${image.className} poster-fallback`.trim();
     const category = document.createElement("span");
@@ -52,8 +88,10 @@ function initEvents() {
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       switchTabImpl(btn.dataset.tab);
+      window.scrollTo(0, 0);
     });
   });
   const libSearchBtn = $("#btn-library-search");
@@ -67,49 +105,33 @@ function initEvents() {
         if (!menu.contains(e.target)) menu.classList.add("hidden");
       });
     }
-    if (e.target.closest("[data-open-dc]")) {
-      history.pushState({ movieListTab: "franchises", movieListMarvelTv: true }, "", "/franchises/dc");
-      state.marvelTvOpen = true;
-      renderLibrary();
-      window.scrollTo(0, 0);
-      return;
-    }
-    if (e.target.closest("[data-open-marvel-tv]")) {
-      history.pushState({ movieListTab: "franchises", movieListMarvelTv: true }, "", "/franchises/marvel-television");
-      state.marvelTvOpen = true;
-      renderLibrary();
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-    if (e.target.closest("[data-close-marvel-tv]")) {
-      if (history.state?.movieListMarvelTv && isMarvelTelevisionRoute()) {
+    const franchise = e.target.closest("[data-open-franchise]");
+    const franchiseBack = e.target.closest("[data-close-franchise]");
+    if ((franchise || franchiseBack) && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (franchiseBack && history.state?.movieListFranchise) {
         history.back();
         return;
       }
-      history.replaceState({ movieListTab: "franchises" }, "", "/franchises");
-      state.marvelTvOpen = false;
+      if (franchise) {
+        history.pushState({ movieListTab: "franchises", movieListFranchise: true }, "", franchise.pathname);
+      } else {
+        history.replaceState({ movieListTab: "franchises" }, "", "/franchises");
+      }
       renderLibrary();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      window.scrollTo(0, 0);
+      document.querySelector(franchise ? "[data-close-franchise]" : "#franchise-query")?.focus({ preventScroll: true });
       return;
     }
-    const marvelPoster = e.target.closest("[data-marvel-poster]");
-    if (marvelPoster) {
-      e.preventDefault();
-      return openMarvelTimelineTitle(marvelPoster);
-    }
+    const release = e.target.closest("[data-franchise-release]");
+    if (release) return openFranchiseRelease(release);
     const genreShortcut = e.target.closest("[data-library-genre]");
     if (genreShortcut) {
       const select = $("#genre-filter");
       select.value = genreShortcut.dataset.libraryGenre;
       select.dispatchEvent(new Event("change"));
-      select.focus();
+      focusCompactSelect(select);
       return;
-    }
-    const seeAll = e.target.closest("[data-seeall]");
-    if (seeAll) {
-      e.preventDefault();
-      e.stopPropagation();
-      return openSeeAll(seeAll.dataset.seeall);
     }
     const cardMenu = e.target.closest("[data-card-menu]");
     if (cardMenu) {
@@ -122,7 +144,12 @@ function initEvents() {
       if (menu && !wasOpen) menu.classList.remove("hidden");
       return;
     }
-    if (e.target.closest("[data-reset-filters]")) return $("#btn-home-back").click();
+    if (e.target.closest("[data-reset-filters]")) {
+      resetLibraryFilters();
+      renderLibrary();
+      $("#library-search-input").focus();
+      return;
+    }
     const goExplore = e.target.closest("[data-go-explore]");
     if (goExplore) {
       e.preventDefault();
@@ -173,14 +200,7 @@ function initEvents() {
   });
 
   // Filters & view mode
-  $("#status-filter-group").addEventListener("click", (e) => {
-    const pill = e.target.closest(".pill");
-    if (!pill) return;
-    state.statusFilter = pill.dataset.status;
-    state.homeView = false;
-    $("#status-filter-group").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p === pill));
-    renderLibrary();
-  });
+  $("#library-type").onchange = event => { state.libraryType = event.target.value; renderLibrary(); };
 
   $("#verdict-filter").addEventListener("change", (e) => {
     state.verdictFilter = e.target.value;
@@ -194,20 +214,16 @@ function initEvents() {
     renderLibrary();
   });
 
-  const homeBackBtn = $("#btn-home-back");
-  if (homeBackBtn) {
-    homeBackBtn.addEventListener("click", () => {
-      resetLibraryFilters();
-      state.homeView = true;
-      renderLibrary();
-    });
-  }
+  $("#btn-reset-library-filters").onclick = () => {
+    resetLibraryFilters({ clearSearch: false });
+    renderLibrary();
+    focusCompactSelect($("#verdict-filter"));
+  };
 
   $("#sort-select").value = state.sort;
   $("#sort-select").addEventListener("change", (e) => {
     state.sort = e.target.value;
     localStorage.setItem("ml_sort", state.sort);
-    state.homeView = false;
     renderLibrary();
   });
 
@@ -225,7 +241,6 @@ function initEvents() {
   if (libSearchInput) {
     libSearchInput.addEventListener("input", () => {
       state.tabQueries[state.tab] = libSearchInput.value;
-      state.homeView = !libSearchInput.value.trim() && state.tabQueries[state.tab] === "" ? state.homeView : false;
       if (clearLibSearchBtn) clearLibSearchBtn.hidden = !libSearchInput.value.trim();
       renderLibrary();
     });
@@ -251,38 +266,8 @@ function initEvents() {
     });
   }
 
-  document.querySelectorAll("#search-type-pills [data-search-type]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const nextType = btn.dataset.searchType;
-      if (state.searchType === nextType) return;
-      state.searchType = nextType;
-      document.querySelectorAll("#search-type-pills [data-search-type]").forEach((b) => {
-        b.classList.toggle("active", b === btn);
-      });
-      renderLocalSearch();
-      if ($("#global-search-input").value.trim()) {
-        runOnlineSearch();
-      } else {
-        loadTrending();
-      }
-    });
-  });
-  $("#explore-country-filter").addEventListener("change", (event) => {
-    state.exploreCountry = event.target.value;
-    renderOnlineResults();
-  });
-  $("#explore-language-filter").addEventListener("change", (event) => {
-    state.exploreLanguage = event.target.value;
-    renderOnlineResults();
-  });
-  $("#explore-year-filter").addEventListener("change", (event) => {
-    state.exploreYear = event.target.value;
-    renderOnlineResults();
-  });
-  $("#explore-sort-filter").addEventListener("change", (event) => {
-    state.exploreSort = event.target.value;
-    renderOnlineResults();
-  });
+  setupExploreFilters();
+  setupExplorePagination();
   $("#recent-searches").addEventListener("click", (event) => {
     if (event.target.closest("[data-clear-recent-searches]")) {
       try { localStorage.removeItem("ml_recent_searches"); } catch { /* Ignore unavailable storage. */ }
@@ -294,7 +279,6 @@ function initEvents() {
     $("#global-search-input").value = chip.dataset.recentSearch;
     $("#global-search-input").dispatchEvent(new Event("input", { bubbles: true }));
   });
-  setupOnlineInfiniteScroll();
   setupHorizontalRowControls();
   $("#search-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -312,6 +296,7 @@ function initEvents() {
     state.loadMoreController = null;
     state.onlineLoadingMore = false;
     state.onlineMoreError = false;
+    state.onlineHasMore = false;
     updateOnlinePagination();
     clearTimeout(searchTimer);
     const query = $("#global-search-input").value.trim();
@@ -320,7 +305,7 @@ function initEvents() {
     } else if (query.length < 2) {
       runOnlineSearch();
     } else {
-      const key = `${state.searchType || "all"}:${query.toLocaleLowerCase().replace(/\s+/g, " ")}`;
+      const key = exploreSearchPage(query, state.searchType || "all", 1);
       const cached = state.searchCache.get(key);
       if (cached && Date.now() - cached.savedAt < cached.ttlMs) {
         runOnlineSearch();
@@ -331,6 +316,7 @@ function initEvents() {
         $("#online-search-status").textContent = "Waiting to search…";
         $("#online-search-results").removeAttribute("aria-busy");
         $("#online-search-results").innerHTML = '<div class="search-empty-state"><strong>Searching for “' + esc(query) + '”</strong><span>Your library matches are already updated above.</span></div>';
+        updateOnlinePagination();
         searchTimer = setTimeout(runOnlineSearch, 250);
       }
     }
@@ -348,105 +334,102 @@ function initEvents() {
     $("#global-search-input").focus();
   });
   // Forms and settings panels
+  const manual = $("#manual-modal");
+  const form = $("#manual-add-form");
   const updateManualEpisodeFields = () => {
     const category = $("#manual-category").value;
-    $("#manual-episode-fields").classList.toggle("hidden", category !== "show" && category !== "anime_show");
+    $("#manual-episode-fields").classList.toggle("hidden", Boolean(form.dataset.itemId) || (category !== "show" && category !== "anime_show"));
   };
   $("#manual-category").addEventListener("change", updateManualEpisodeFields);
-  updateManualEpisodeFields();
-  $("#btn-manual-add").onclick = () => {
-    $("#manual-add-error").classList.add("hidden");
-    $("#manual-modal").classList.remove("hidden");
-    lockPageScroll();
-    $("#manual-add-form").querySelector('[name="title"]').focus();
-  };
-  $("#close-manual-modal").onclick = () => {
-    $("#manual-modal").classList.add("hidden");
-    unlockPageScroll();
-  };
-  $("#manual-modal").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) {
-      e.currentTarget.classList.add("hidden");
-      unlockPageScroll();
-    }
-  });
+  $("#btn-manual-add").onclick = () => openTitleForm();
+  wireUtilityDialog(manual, $("#close-manual-modal"));
 
-  $("#manual-add-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const submit = e.target.querySelector('[type="submit"]');
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const id = Number(form.dataset.itemId);
+    const data = new FormData(form);
+    const submit = form.querySelector('[type="submit"]');
     const error = $("#manual-add-error");
-    submit.disabled = true;
-    submit.textContent = "Saving…";
-    error.classList.add("hidden");
-    const genres = (fd.get("genres") || "")
-      .toString()
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    try {
-      const created = await api("/api/items", {
-        method: "POST",
-        body: JSON.stringify({
-          title: fd.get("title"),
-          category: fd.get("category"),
-          status: fd.get("status"),
-          year: fd.get("year") ? Number(fd.get("year")) : null,
-          total_seasons: Number(fd.get("total_seasons") || 1),
-          total_episodes: Number(fd.get("total_episodes") || 1),
-          poster_url: fd.get("poster_url") || null,
-          genres,
-        }),
+    const poster = String(data.get("poster_url") || "").trim();
+    if (poster && !safeExternalHref(poster) && !poster.startsWith("/assets/") && !poster.startsWith("/uploads/")) {
+      error.textContent = "Enter a valid HTTP or HTTPS poster URL.";
+      error.classList.remove("hidden");
+      return;
+    }
+    const payload = {
+      title: data.get("title"),
+      year: data.get("year") ? Number(data.get("year")) : null,
+      genres: String(data.get("genres") || "").split(",").map(genre => genre.trim()).filter(Boolean),
+    };
+    if (id) {
+      payload.overview = data.get("overview");
+      if (poster) payload.poster_url = poster;
+    } else {
+      Object.assign(payload, {
+        category: data.get("category"), status: data.get("status"), poster_url: poster || null,
+        total_seasons: Number(data.get("total_seasons") || 1), total_episodes: Number(data.get("total_episodes") || 1),
       });
-      e.target.reset();
-      updateManualEpisodeFields();
-      $("#manual-modal").classList.add("hidden");
-      unlockPageScroll();
+    }
+    error.classList.add("hidden");
+    submit.disabled = true;
+    $("#btn-remove-title").disabled = true;
+    submit.textContent = "Saving…";
+    try {
+      const item = await api(id ? "/api/items/" + id : "/api/items", {
+        method: id ? "PATCH" : "POST", body: JSON.stringify(payload),
+      });
+      manual.close();
       await loadAll();
-      switchTabImpl(created.status === "plan_to_watch" ? "watchlist" : created.status === "watching" ? "watching" : created.category);
-      showToast(`Added "${created.title}"`);
+      if (id) {
+        if (state.detailId === id) renderDetailPage(id);
+      } else openDetailPage(item.id);
+      showToast(id ? "Title updated" : 'Added "' + item.title + '"');
     } catch (err) {
-      error.textContent = `Could not add title: ${err.message}`;
+      error.textContent = "Could not save title: " + err.message;
       error.classList.remove("hidden");
     } finally {
       submit.disabled = false;
-      submit.textContent = "Save to Library";
+      $("#btn-remove-title").disabled = false;
+      submit.textContent = id ? "Save changes" : "Save to library";
     }
   });
 
-  const viewStatsBtn = $("#btn-view-stats");
-  const settingsStats = $("#settings-stats");
-  if (viewStatsBtn && settingsStats) {
-    viewStatsBtn.onclick = () => {
-      const show = settingsStats.classList.toggle("hidden") === false;
-      viewStatsBtn.setAttribute("aria-expanded", String(show));
-      viewStatsBtn.textContent = show ? "Hide Stats" : "View Stats";
-      if (show) renderStats();
-    };
-  }
+  $("#btn-remove-title").onclick = async (event) => {
+    const id = Number(form.dataset.itemId);
+    const item = state.items.find(entry => entry.id === id);
+    if (!item || !confirm('Remove "' + item.title + '" and its watch history from your library?')) return;
+    event.currentTarget.disabled = true;
+    try {
+      await api("/api/items/" + id, { method: "DELETE" });
+      manual.close();
+      await loadAll();
+      if (state.detailId === id) closeDetailPage();
+      showToast("Title removed");
+    } catch (error) {
+      $("#manual-add-error").textContent = error.message;
+      $("#manual-add-error").classList.remove("hidden");
+    } finally {
+      $("#btn-remove-title").disabled = false;
+    }
+  };
 
-  // Settings & Backup
+  const settings = $("#settings-modal");
+  const stats = $("#stats-modal");
+  wireUtilityDialog(settings, $("#close-settings-modal"));
+  wireUtilityDialog(stats, $("#close-stats-modal"));
+  $("#btn-view-stats").onclick = () => {
+    renderStats();
+    openUtilityDialog(stats, $("#close-stats-modal"));
+  };
   $("#btn-settings").onclick = async () => {
     try {
       const s = await api("/api/settings");
       $("#settings-tmdb-key").value = s.tmdb_api_key || "";
-      $("#settings-modal").classList.remove("hidden");
-      lockPageScroll();
+      openUtilityDialog(settings, $("#settings-tmdb-key"));
     } catch (err) {
       showToast(`Could not open settings: ${err.message}`);
     }
   };
-  $("#close-settings-modal").onclick = () => {
-    $("#settings-modal").classList.add("hidden");
-    unlockPageScroll();
-  };
-  $("#settings-modal").addEventListener("click", (e) => {
-    if (e.target === e.currentTarget) {
-      e.currentTarget.classList.add("hidden");
-      unlockPageScroll();
-    }
-  });
-
   $("#btn-save-settings").onclick = async () => {
     const button = $("#btn-save-settings");
     button.disabled = true;
@@ -456,9 +439,8 @@ function initEvents() {
         method: "POST",
         body: JSON.stringify({ tmdb_api_key: $("#settings-tmdb-key").value.trim() }),
       });
-      $("#settings-modal").classList.add("hidden");
-      unlockPageScroll();
-      state.trendingCache = {};
+      settings.close();
+      state.trendingCache.clear();
       state.searchCache.clear();
       if (state.tab === "search") {
         if ($("#global-search-input").value.trim()) {
@@ -497,11 +479,13 @@ function initEvents() {
     if (!file) return;
     try {
       const text = await file.text();
+      const preview = await api("/api/import/preview", { method: "POST", body: text });
+      const summary = preview.imported + " new · " + preview.duplicates + " already in library · " + preview.invalid + " invalid";
+      $("#backup-status").textContent = summary;
+      if (!preview.imported || !confirm("Import backup? " + summary)) return;
       const res = await api("/api/import", { method: "POST", body: text });
-      $("#settings-modal").classList.add("hidden");
-      unlockPageScroll();
       await loadAll();
-      showToast(`Imported ${res.imported} items`);
+      $("#backup-status").textContent = res.imported + " imported · " + res.duplicates + " duplicates skipped · " + res.invalid + " invalid";
     } catch (err) {
       showToast(`Could not import backup: ${err.message}`);
     } finally {
@@ -509,50 +493,52 @@ function initEvents() {
     }
   };
 
-  $("#close-trailer-modal").onclick = closeTrailerModal;
+  wireUtilityDialog($("#trailer-modal"), $("#close-trailer-modal"), closeTrailerModal);
   $("#btn-trailer-reload").onclick = reloadTrailerFrame;
   $("#btn-trailer-theater").onclick = toggleTrailerTheater;
   $("#btn-trailer-fullscreen").onclick = toggleTrailerFullscreen;
   $("#trailer-frame").addEventListener("load", () => {
     clearTimeout(trailerState.loadTimer);
     setPlayerLoading("#trailer-loading-overlay", false);
+    $("#trailer-status").textContent = "Trailer embed · use YouTube if it does not play";
+  });
+  $("#trailer-frame").addEventListener("error", () => {
+    clearTimeout(trailerState.loadTimer);
+    setPlayerLoading("#trailer-loading-overlay", false);
+    $("#trailer-status").textContent = "Trailer could not load. Try YouTube.";
   });
 
   $("#close-watch-modal").onclick = closeWatchModal;
+  $("#watch-modal").addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeWatchModal();
+  });
   $("#btn-watch-reload").onclick = reloadWatchFrame;
+  $("#btn-watch-options").onclick = () => toggleWatchOptions();
+  $("#close-watch-options").onclick = () => toggleWatchOptions(false);
   $("#btn-watch-save-watchlist").onclick = async () => {
     const entry = watchState.externalItem;
     const btn = $("#btn-watch-save-watchlist");
     if (!entry || !btn) return;
+    const request = watchOpenRequest;
     const saved = await addExternalTitle(entry, "plan_to_watch", btn);
-    if (saved && saved.id) {
+    if (saved?.id && request === watchOpenRequest && watchState.externalItem === entry) {
       watchState.itemId = saved.id;
       watchState.externalItem = null;
       watchState.seasons = getWatchSeasonsList(saved).map((s) => ({ ...s }));
       btn.classList.add("hidden");
       $("#btn-watch-episodes").classList.toggle("hidden", !watchState.isShow);
-      $("#watch-sync-status").textContent = "Saved to Watchlist • Progress syncs automatically";
+      if (!$("#watch-episode-panel").classList.contains("hidden")) renderWatchEpisodePanel();
+      $("#watch-sync-status").textContent = "Added to Watchlist";
+      flushWatchProgress();
       showToast(`Saved "${saved.title}" to Watchlist`);
+      if (document.activeElement === btn) focusCompactSelect($("#watch-source-select"));
     }
   };
-  $("#watch-frame").addEventListener("load", () => {
-    clearTimeout(watchState.loadTimer);
-    setPlayerLoading("#watch-loading-overlay", false);
-    if (watchState.source === "vidrift" && watchState.pendingResumeTime > 5) {
-      const frame = $("#watch-frame");
-      if (frame && frame.contentWindow) {
-        frame.contentWindow.postMessage(
-          { type: "vidrift:resume", currentTime: watchState.pendingResumeTime },
-          VIDRIFT_ORIGIN
-        );
-      }
-      watchState.pendingResumeTime = 0;
-    }
-    if (watchState.source === "vidrift" && watchState.findRequest) {
-      sendVidriftCommand({ type: "vidrift:get-state" });
-      watchFindTimeout();
-    }
-  });
+  $("#btn-watch-recovery-reload").onclick = reloadWatchFrame;
+  $("#btn-watch-recovery-next").onclick = tryFallbackSource;
+  window.addEventListener("pagehide", flushWatchProgress);
+  $("#btn-watch-auto").onclick = toggleWatchAuto;
   $("#btn-watch-fallback").onclick = tryFallbackSource;
   $("#btn-watch-open").onclick = openWatchExternal;
   $("#watch-source-select").onchange = (e) => {
@@ -564,28 +550,30 @@ function initEvents() {
     localStorage.setItem("watch_find_4k", String(watchState.find4k));
     requestWatchFind();
   };
+  $("#btn-watch-find-stream").onclick = requestWatchFind;
   $("#watch-audio-preference").onchange = (event) => {
     watchState.audioPreference = event.target.value;
     localStorage.setItem("watch_audio_language", watchState.audioPreference);
     requestWatchFind();
   };
   $("#btn-watch-episodes").onclick = () => toggleWatchEpisodePanel();
-  $("#close-watch-episode-panel").onclick = () => toggleWatchEpisodePanel(false);
+  $("#close-watch-episode-panel").onclick = () => {
+    toggleWatchEpisodePanel(false);
+    $("#btn-watch-episodes").focus();
+  };
   $("#btn-watch-theater").onclick = toggleWatchTheater;
   $("#btn-watch-fullscreen").onclick = toggleWatchFullscreen;
+  document.addEventListener("fullscreenchange", syncWatchFullscreenControl);
   $("#btn-watch-prev-ep").onclick = () => stepWatchEpisode(-1);
   $("#btn-watch-next-ep").onclick = () => stepWatchEpisode(1);
   $("#watch-season-select").onchange = (e) => {
     watchState.season = Number(e.target.value) || 1;
     watchState.episode = 1;
-    populateWatchEpisodeSelects();
-    loadWatchFrame(0);
-    renderWatchEpisodePanel();
+    playWatchEpisode();
   };
   $("#watch-episode-select").onchange = (e) => {
     watchState.episode = Number(e.target.value) || 1;
-    loadWatchFrame(0);
-    updateWatchEpisodeNav();
+    playWatchEpisode();
   };
   $("#watch-quality-select").onchange = (e) => {
     const quality = e.target.value || "1080p";
@@ -596,28 +584,10 @@ function initEvents() {
     }
   };
 
-  function reportExternalProgress({ currentTime, duration, progress, completed, season, episode }) {
-    if (!watchState.itemId || duration <= 0) return;
-    const pct = Number.isFinite(progress) ? progress : (currentTime / duration) * 100;
-    const isCompleted = Boolean(completed) || pct >= 95;
-    const payload = {
-      currentTime,
-      duration,
-      progress: pct,
-      completed: isCompleted,
-      season: season != null ? Number(season) : watchState.season,
-      episode: episode != null ? Number(episode) : watchState.episode,
-    };
-    const timeStr = formatDuration(currentTime);
-    const durStr = ` / ${formatDuration(duration)}`;
-    $("#watch-sync-status").textContent = isCompleted
-      ? `Completed • ${timeStr}${durStr}`
-      : `Synced • ${timeStr}${durStr} (${Math.round(pct)}%)`;
-    syncPlaybackToServer(payload, isCompleted);
-  }
-
   window.addEventListener("message", (event) => {
-    if (event.origin === VIDY_ORIGIN || event.origin === "https://www.vidy.st") {
+    if (!$("#watch-modal").open || event.source !== $("#watch-frame").contentWindow) return;
+    if (!WATCH_SOURCE_ORIGINS[watchState.source]?.includes(event.origin)) return;
+    if (watchState.source === "vidy") {
       let data = event.data;
       if (typeof data === "string") {
         try { data = JSON.parse(data); } catch { return; }
@@ -630,18 +600,19 @@ function initEvents() {
         data = nested;
       }
       if (!data || !["timeupdate", "ended"].includes(data.event)) return;
-      reportExternalProgress({
-        currentTime: Number(data.currentTime || 0),
-        duration: Number(data.duration || 0),
+      recordWatchProgress({
+        currentTime: data.currentTime,
+        duration: data.duration,
         progress: data.progress != null ? Number(data.progress) : undefined,
         completed: data.event === "ended",
+        isPlayback: data.event === "timeupdate",
         season: data.season,
         episode: data.episode,
       });
       return;
     }
 
-    if (event.origin === VIDEASY_ORIGIN || event.origin === "https://videasy.org") {
+    if (watchState.source === "videasy") {
       let data = event.data;
       if (typeof data === "string") {
         try {
@@ -650,22 +621,22 @@ function initEvents() {
           return;
         }
       }
-      if (!data || typeof data !== "object") return;
-      reportExternalProgress({
-        currentTime: Number(data.timestamp || 0),
-        duration: Number(data.duration || 0),
-        progress: Number(data.progress || 0),
-        completed: Number(data.progress || 0) >= 95,
+      if (!data || typeof data !== "object" || data.timestamp == null) return;
+      recordWatchProgress({
+        currentTime: data.timestamp,
+        duration: data.duration,
+        progress: data.progress != null ? Number(data.progress) : undefined,
+        isPlayback: true,
         season: data.season,
         episode: data.episode,
       });
       return;
     }
 
-    if (event.origin === VIDRIFT_ORIGIN || event.origin === "https://embed.vidrift.in") {
+    if (watchState.source === "vidrift") {
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (event.source !== $("#watch-frame")?.contentWindow) return;
+      watchState.vidriftOrigin = event.origin;
       if (data.type === "vidrift:exit") {
         closeWatchModal();
         return;
@@ -674,16 +645,28 @@ function initEvents() {
         inspectVidriftOptions(data);
         return;
       }
-      if (data.type === "vidrift:command-error" && ["quality", "audio", "source", "server"].includes(data.field)) {
-        cancelWatchFind();
-        setWatchFindStatus("This stream could not apply the requested option. Try another choice in the player.", "missing");
+      if (data.type === "vidrift:command-error") {
+        handleVidriftFindError(data);
         return;
       }
-      if (data.type === "vidrift:progress" || data.type === "vidrift:ended") {
-        reportExternalProgress({
-          currentTime: Number(data.currentTime || 0),
-          duration: Number(data.duration || 0),
+      if (data.type === "vidrift:episode") {
+        followWatchEpisode(data);
+        return;
+      }
+      if (data.type === "vidrift:wont-play" || data.type === "vidrift:unreleased") {
+        handleWatchSourceFailure(data.type === "vidrift:unreleased"
+          ? "VidRift says this title or episode hasn’t been released yet."
+          : "VidRift couldn’t play this stream. Reload or try another source.");
+        return;
+      }
+      if (["vidrift:progress", "vidrift:paused", "vidrift:ended"].includes(data.type)) {
+        if (data.type === "vidrift:progress") resumeVidriftFind();
+        recordWatchProgress({
+          currentTime: data.currentTime,
+          duration: data.duration,
           completed: data.type === "vidrift:ended",
+          paused: data.type === "vidrift:paused",
+          isPlayback: data.type === "vidrift:progress" && data.paused !== true,
           season: data.season,
           episode: data.episode,
         });
@@ -691,7 +674,7 @@ function initEvents() {
       return;
     }
 
-    if (event.origin === VIDARIUM_ORIGIN) {
+    if (watchState.source === "vidarium") {
       const data = event.data;
       if (!data || data.type !== "vidarium") return;
       if (data.event === "close") {
@@ -699,10 +682,12 @@ function initEvents() {
         return;
       }
       if (["time", "play", "pause", "seeked", "ended"].includes(data.event)) {
-        reportExternalProgress({
-          currentTime: Number(data.time || 0),
-          duration: Number(data.duration || 0),
+        recordWatchProgress({
+          currentTime: data.time,
+          duration: data.duration,
           completed: data.event === "ended",
+          paused: data.event === "pause",
+          isPlayback: data.event === "time" || data.event === "play",
           season: data.season,
           episode: data.episode,
         });
@@ -710,14 +695,20 @@ function initEvents() {
       return;
     }
 
-    if (event.origin === FRAMEXTV_ORIGIN) {
+    if (watchState.source === "framextv") {
       const data = event.data;
       if (!data || typeof data.event !== "string" || !data.event.startsWith("frameXTV:")) return;
+      if (data.event === "frameXTV:episodechange") {
+        followWatchEpisode(data);
+        return;
+      }
       if (["frameXTV:progress", "frameXTV:play", "frameXTV:pause", "frameXTV:ended"].includes(data.event)) {
-        reportExternalProgress({
-          currentTime: Number(data.currentTime || 0),
-          duration: Number(data.duration || 0),
+        recordWatchProgress({
+          currentTime: data.currentTime,
+          duration: data.duration,
           completed: data.event === "frameXTV:ended",
+          paused: data.event === "frameXTV:pause",
+          isPlayback: data.event === "frameXTV:progress" || data.event === "frameXTV:play",
           season: data.season,
           episode: data.episode,
         });
@@ -725,7 +716,7 @@ function initEvents() {
       return;
     }
 
-    if (event.origin !== CINELITE_ORIGIN) return;
+    if (watchState.source !== "cinelite") return;
     const data = event.data;
     if (!data || typeof data !== "object") return;
 
@@ -736,15 +727,11 @@ function initEvents() {
 
     if (data.type === "CINELITE_PLAYBACK_PROGRESS" && data.payload) {
       const p = data.payload;
-      if (watchState.itemId) {
-        const pct = Math.round(Number(p.progress || 0));
-        const timeStr = formatDuration(p.currentTime);
-        const durStr = p.duration ? ` / ${formatDuration(p.duration)}` : "";
-        $("#watch-sync-status").textContent = p.completed
-          ? `Completed • ${timeStr}${durStr}`
-          : `Synced • ${timeStr}${durStr} (${pct}%)`;
-        syncPlaybackToServer(p, Boolean(p.completed));
-      }
+      recordWatchProgress({
+        currentTime: p.currentTime, duration: p.duration, progress: p.progress != null ? Number(p.progress) : undefined,
+        season: p.season, episode: p.episode, completed: p.completed, paused: p.paused,
+        isPlayback: !p.completed && p.paused !== true,
+      });
     }
   });
 
@@ -771,43 +758,44 @@ function initEvents() {
     }
     if (watchOpen && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const key = e.key.toLowerCase();
-      if (key === "e" && watchState.isShow) {
-        e.preventDefault();
-        toggleWatchEpisodePanel();
-        return;
-      }
       if (key === "f") {
         e.preventDefault();
         toggleWatchFullscreen();
         return;
       }
-      if (key === "t") {
-        e.preventDefault();
-        toggleWatchTheater();
-        return;
-      }
-      if (key === "[" && watchState.isShow) {
-        e.preventDefault();
-        stepWatchEpisode(-1);
-        return;
-      }
-      if (key === "]" && watchState.isShow) {
-        e.preventDefault();
-        stepWatchEpisode(1);
-        return;
+      if (!$("#watch-modal-card").classList.contains("is-expanded")) {
+        if (key === "t") {
+          e.preventDefault();
+          toggleWatchTheater();
+          return;
+        }
+        if (key === "e" && watchState.isShow) {
+          e.preventDefault();
+          toggleWatchEpisodePanel();
+          return;
+        }
+        if ((key === "[" || key === "]") && watchState.isShow) {
+          e.preventDefault();
+          stepWatchEpisode(key === "[" ? -1 : 1);
+          return;
+        }
       }
     }
     if (e.key === "Escape") {
+      if (watchOpen && CSS.supports("selector(select:open)") && $("#watch-modal select:open")) return;
       if (!$("#watch-modal").classList.contains("hidden")) {
-        closeWatchModal();
-      } else if (!$("#trailer-modal").classList.contains("hidden")) {
-        closeTrailerModal();
-      } else if (!$("#manual-modal").classList.contains("hidden")) {
-        $("#manual-modal").classList.add("hidden");
-        unlockPageScroll();
-      } else if (!$("#settings-modal").classList.contains("hidden")) {
-        $("#settings-modal").classList.add("hidden");
-        unlockPageScroll();
+        if (document.fullscreenElement === $("#watch-stage") || $("#watch-modal-card").classList.contains("is-expanded")) {
+          e.preventDefault();
+          toggleWatchFullscreen();
+        } else if (!$("#watch-options").hidden || !$("#watch-episode-panel").classList.contains("hidden")) {
+          e.preventDefault();
+          if (!$("#watch-options").hidden) toggleWatchOptions(false);
+          else toggleWatchEpisodePanel(false);
+        } else {
+          closeWatchModal();
+        }
+      } else if (document.querySelector(".utility-dialog[open], #poster-viewer[open]")) {
+        return;
       } else if (state.page === "person") {
         closePersonPage();
       } else if (state.page === "detail") {
@@ -824,6 +812,8 @@ function initEvents() {
       const controls = $("#controls-bar");
       if (state.page === "library" && $("#library-search-input") && controls && !controls.classList.contains("hidden")) {
         $("#library-search-input").focus();
+      } else if (state.page === "search") {
+        $("#global-search-input").focus();
       } else {
         switchTabImpl("search");
       }

@@ -358,10 +358,6 @@
   font-size: 13px;
 }
 #watch-modal .watch-controls-cluster .trailer-player-action { padding-inline: 14px; }
-#watch-modal #watch-season-select { width: 86px; }
-#watch-modal #watch-episode-select { width: 100px; }
-#watch-modal #watch-source-select { width: 132px; }
-#watch-modal #watch-quality-select { width: 118px; }
 #watch-modal .watch-controls-cluster .trailer-player-action:hover {
   border-color: rgba(255, 255, 255, 0.24);
   background: rgba(255, 255, 255, 0.07);

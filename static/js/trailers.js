@@ -16,7 +16,7 @@ function extractYouTubeKey(value) {
 
 function openTrailerModal(title, youtubeKey) {
   const cleanKey = extractYouTubeKey(youtubeKey);
-  if (!cleanKey) return;
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(cleanKey)) return;
   trailerState.title = title;
   trailerState.key = cleanKey;
   $("#trailer-modal-title").textContent = `${title} — Trailer`;
@@ -24,13 +24,17 @@ function openTrailerModal(title, youtubeKey) {
     ? `&origin=${encodeURIComponent(window.location.origin)}`
     : "";
   setPlayerLoading("#trailer-loading-overlay", true);
+  $("#trailer-external").href = "https://www.youtube.com/watch?v=" + encodeURIComponent(cleanKey);
+  $("#trailer-status").textContent = "Loading trailer…";
   clearTimeout(trailerState.loadTimer);
-  trailerState.loadTimer = setTimeout(() => setPlayerLoading("#trailer-loading-overlay", false), 7000);
+  trailerState.loadTimer = setTimeout(() => {
+    setPlayerLoading("#trailer-loading-overlay", false);
+    $("#trailer-status").textContent = "Trailer is slow to load. Try YouTube.";
+  }, 7000);
   $("#trailer-frame").src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(cleanKey)}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${originParam}`;
   $("#trailer-modal-card").classList.remove("is-theater");
   $("#btn-trailer-theater").setAttribute("aria-pressed", "false");
-  $("#trailer-modal").classList.remove("hidden");
-  lockPageScroll();
+  openUtilityDialog($("#trailer-modal"), $("#close-trailer-modal"));
 }
 
 function reloadTrailerFrame() {
@@ -45,9 +49,8 @@ function closeTrailerModal() {
   }
   clearTimeout(trailerState.loadTimer);
   setPlayerLoading("#trailer-loading-overlay", false);
-  $("#trailer-modal").classList.add("hidden");
-  unlockPageScroll();
-  $("#trailer-frame").src = "";
+  $("#trailer-modal").close();
+  $("#trailer-frame").removeAttribute("src");
   $("#trailer-modal-card").classList.remove("is-theater");
   $("#btn-trailer-theater").setAttribute("aria-pressed", "false");
 }
